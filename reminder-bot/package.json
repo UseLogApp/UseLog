@@ -1,0 +1,14 @@
+{
+  "name": "uselog-reminders",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Бот-рассылка напоминаний для UseLog (Cloudflare Worker + D1)",
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/schedule.test.mjs",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

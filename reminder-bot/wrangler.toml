@@ -1,0 +1,20 @@
+# Настройки Cloudflare Worker для напоминаний UseLog.
+# Что заменить перед запуском — см. README.md в этой папке.
+
+name = "uselog-reminders"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# Каждую минуту Worker смотрит, кому пора отправить напоминание.
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+# Адрес приложения на GitHub Pages: его открывает кнопка под напоминанием.
+APP_URL = "https://uselogapp.github.io/uselog/"
+
+# База для расписаний. database_id выдаст команда «wrangler d1 create» (см. README).
+[[d1_databases]]
+binding = "DB"
+database_name = "uselog-reminders"
+database_id = "ВСТАВЬ-ID-БАЗЫ"
