@@ -10,6 +10,7 @@ import AbsenceDialog, { EntryConflictDialog, type AbsencePlan } from './AbsenceD
 import BackupReminder from './BackupReminder'
 import Overview from './Overview'
 import SettingsScreen from './SettingsScreen'
+import { remindersConfigured } from './reminders'
 import WinkSmile from './WinkSmile'
 import FirstRunNotice from './FirstRunNotice'
 import { formatDateLong, formatDateTime, formatTime, useSettings } from './settings'
@@ -497,6 +498,15 @@ function IconLoad() {
 }
 
 // Шестерёнка: настройки приложения
+function IconBell() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 2h-15z" />
+      <path d="M10 21a2 2 0 0 0 4 0" />
+    </svg>
+  )
+}
+
 function IconSettings() {
   return (
     <svg {...iconProps}>
@@ -549,6 +559,7 @@ function App() {
   const [backupStatus, setBackupStatus] = useState('')
   const [historyTool, setHistoryTool] = useState<HistoryTool | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [remindersOpen, setRemindersOpen] = useState(false)
   useSettings() // перерисовка при смене формата даты и времени
   const [importText, setImportText] = useState('')
   const backupFileRef = useRef<HTMLInputElement>(null)
@@ -2096,9 +2107,13 @@ function App() {
   }
 
   function renderSubstances() {
-    const activeBuiltin = activeSubstances.filter(item => item.source === 'builtin')
-    const activeCustom = activeSubstances.filter(item => item.source === 'custom')
-    const archivedSubstances = substances.filter(item => item.archived)
+    // Базовый справочник скрыт: вещество из него появляется на вкладке, только когда есть запись с ним.
+    const usedSubstanceIds = new Set(entries.map(entry => entry.substanceId))
+    const isVisibleSubstance = (item: Substance) => item.source === 'custom' || usedSubstanceIds.has(item.id)
+    const visibleActive = activeSubstances.filter(isVisibleSubstance)
+    const activeBuiltin = visibleActive.filter(item => item.source === 'builtin')
+    const activeCustom = visibleActive.filter(item => item.source === 'custom')
+    const archivedSubstances = substances.filter(item => item.archived && isVisibleSubstance(item))
 
     function renderSubstanceRow(item: Substance) {
       const historyCount = entries.filter(entry => entry.substanceId === item.id).length
@@ -2178,25 +2193,18 @@ function App() {
         <section className="panel">
           <div className="section-heading">
             <h2>Активные вещества</h2>
-            <span className="muted">{activeSubstances.length}</span>
+            <span className="muted">{visibleActive.length}</span>
           </div>
           <p className="muted small">
             Они доступны для новых записей, отображаются в истории и участвуют в аналитике.
           </p>
 
-          <div className="substance-group">
-            <h3>Базовый справочник</h3>
-            <div className="catalog-note" role="note">
-              <strong>Назначение справочника</strong>
-              <p>
-                Справочник предназначен для идентификации веществ и ведения личных записей. Наличие вещества в нём
-                не означает одобрения употребления или подтверждения безопасности и законности оборота.
-              </p>
+          {activeBuiltin.length > 0 && (
+            <div className="substance-group">
+              <h3>Из справочника</h3>
+              {activeBuiltin.map(renderSubstanceRow)}
             </div>
-            {activeBuiltin.length === 0
-              ? <p className="muted small">Все базовые вещества находятся в архиве.</p>
-              : activeBuiltin.map(renderSubstanceRow)}
-          </div>
+          )}
 
           <div className="substance-group">
             <h3>Добавленные тобой</h3>
@@ -2414,6 +2422,11 @@ function App() {
           <div className="brand-caption">ПЕРСОНАЛЬНЫЙ ЖУРНАЛ</div>
         </div>
         <div className="header-tools">
+          {remindersConfigured && (
+            <button type="button" className="tool-button" title="Напоминания" aria-label="Напоминания" onClick={() => setRemindersOpen(true)}>
+              <IconBell />
+            </button>
+          )}
           <button type="button" className="tool-button" title="Загрузка из резервной копии" aria-label="Загрузка из резервной копии" onClick={() => openHistoryTool('import')}>
             <IconLoad />
           </button>
@@ -2498,6 +2511,7 @@ function App() {
         />
       )}
       {settingsOpen && <SettingsScreen onClose={() => setSettingsOpen(false)} />}
+      {remindersOpen && <SettingsScreen initialPage="reminders" onClose={() => setRemindersOpen(false)} />}
       <FirstRunNotice />
     </div>
   )

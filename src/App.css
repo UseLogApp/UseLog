@@ -62,7 +62,7 @@ button {
 .topbar-brand { min-width: 0; }
 
 .brand {
-  font-size: 25px;
+  font-size: 29px;
   font-weight: 800;
   letter-spacing: -1px;
 }
@@ -1944,9 +1944,13 @@ p.about-tagline.about-tagline-key { color: var(--accent); font-weight: 700; }
   gap: 10px;
   margin: 4px 0 16px;
   color: var(--accent);
-  font-size: 22px;
+  font-size: 14px;
   font-weight: 700;
   letter-spacing: .3px;
+}
+.first-run-welcome .wink-smile {
+  width: 21px;
+  height: 17px;
 }
 .wink-smile {
   width: 34px;

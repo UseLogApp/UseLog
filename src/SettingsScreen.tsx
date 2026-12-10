@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AboutContent, APP_VERSION, HelpContent, PrivacyContent } from './appInfo'
 import { ContactContent, SupportContent } from './SupportPages'
 import RemindersPage from './RemindersPage'
-import { remindersConfigured } from './reminders'
 import {
   formatDateMedium,
   formatTime,
@@ -82,8 +81,10 @@ const TIME_OPTIONS: Array<{ value: TimeFormat; label: string }> = [
   { value: '12h', label: '12 часов (AM/PM)' },
 ]
 
-export default function SettingsScreen({ onClose }: { onClose: () => void }) {
-  const [page, setPage] = useState<Page>('main')
+// initialPage: открыть сразу нужную страницу (например, «Напоминания» с кнопки в шапке).
+// Тогда кнопка «Назад» не нужна: экран просто закрывается.
+export default function SettingsScreen({ onClose, initialPage }: { onClose: () => void; initialPage?: Exclude<Page, 'main'> }) {
+  const [page, setPage] = useState<Page>(initialPage ?? 'main')
   const settings = useSettings()
   const bodyRef = useRef<HTMLDivElement>(null)
 
@@ -95,12 +96,12 @@ export default function SettingsScreen({ onClose }: { onClose: () => void }) {
     function onKeyDown(event: KeyboardEvent) {
       if (event.key !== 'Escape') return
       event.preventDefault()
-      if (page === 'main') onClose()
+      if (page === 'main' || initialPage) onClose()
       else setPage('main')
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [page, onClose])
+  }, [page, onClose, initialPage])
 
   // Образец даты показывается в том формате, который выбран для этого пункта.
   function sampleDate(format: DateFormat): string {
@@ -116,7 +117,7 @@ export default function SettingsScreen({ onClose }: { onClose: () => void }) {
   return (
     <div className="settings-screen" role="dialog" aria-modal="true" aria-label={TITLES[page]}>
       <div className="settings-bar">
-        {page === 'main' ? (
+        {page === 'main' || initialPage ? (
           <span className="settings-bar-spacer" />
         ) : (
           <button type="button" className="settings-back" onClick={() => setPage('main')}>
@@ -133,7 +134,7 @@ export default function SettingsScreen({ onClose }: { onClose: () => void }) {
         {page === 'main' && (
           <section className="settings-group">
             <div className="menu-list">
-              {MENU.filter(item => item.page !== 'reminders' || remindersConfigured).map(item => (
+              {MENU.filter(item => item.page !== 'reminders').map(item => (
                 <button type="button" className="menu-row" key={item.page} onClick={() => setPage(item.page)}>
                   <span className="menu-icon" aria-hidden="true">{item.icon}</span>
                   <span className="menu-label">{item.label}</span>
