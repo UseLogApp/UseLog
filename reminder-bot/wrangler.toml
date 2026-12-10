@@ -11,7 +11,7 @@ crons = ["* * * * *"]
 
 [vars]
 # Адрес приложения на GitHub Pages: его открывает кнопка под напоминанием.
-APP_URL = "https://uselogapp.github.io/uselog/"
+APP_URL = "https://uselogapp.github.io/UseLog/"
 
 # База для расписаний. database_id выдаст команда «wrangler d1 create» (см. README).
 [[d1_databases]]

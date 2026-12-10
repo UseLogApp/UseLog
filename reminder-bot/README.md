@@ -44,7 +44,7 @@ npx wrangler d1 execute uselog-reminders --remote --file=schema.sql
 
 **4. Указать адрес приложения**
 
-В `wrangler.toml` в поле `APP_URL` впиши адрес приложения на GitHub Pages (например, `https://uselogapp.github.io/uselog/`). Его открывает кнопка под напоминанием.
+В `wrangler.toml` в поле `APP_URL` впиши адрес приложения на GitHub Pages (например, `https://uselogapp.github.io/UseLog/`). Его открывает кнопка под напоминанием.
 
 **5. Положить секреты**
 

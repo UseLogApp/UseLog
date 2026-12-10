@@ -44,7 +44,7 @@ async function handleUpdate(update, env) {
   const payload = start[1]
 
   if (!payload) {
-    await send(env, chatId, 'UseLog — личный журнал. Нажми кнопку ниже, чтобы открыть приложение.')
+    await send(env, chatId, 'Привет! Это бот приложения UseLog.\n\nНажми кнопку ниже, чтобы открыть приложение.')
     return
   }
   if (payload === 'r_off') {
@@ -108,7 +108,7 @@ async function send(env, chatId, text) {
       body: JSON.stringify({
         chat_id: chatId,
         text,
-        reply_markup: { inline_keyboard: [[{ text: 'Открыть UseLog', web_app: { url: env.APP_URL } }]] },
+        reply_markup: { inline_keyboard: [[{ text: 'Открыть', web_app: { url: env.APP_URL } }]] },
       }),
     })
     if (response.ok) return { ok: true }
