@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { showCheck } from './checkmark'
 import { isInsideTelegram, openTelegramLink } from './telegram'
 import {
   OFF_PAYLOAD,
@@ -35,6 +36,7 @@ export default function RemindersPage() {
     if (opened) {
       saveSentReminder(plan)
       setSent(plan)
+      showCheck()
     }
   }
 
@@ -44,14 +46,14 @@ export default function RemindersPage() {
     if (opened) {
       saveSentReminder(null)
       setSent(null)
+      showCheck()
     }
   }
 
   return (
     <>
       <p className="info-lead">
-        Если хочешь, бот в Telegram будет присылать сообщение-напоминание внести записи. Оно нейтральное: в нём
-        нет названий веществ и никаких данных из журнала.
+        Бот в Telegram будет присылать напоминание внести записи. Оно нейтральное: без названий веществ и данных из журнала.
       </p>
 
       {!insideTelegram && (
@@ -104,14 +106,12 @@ export default function RemindersPage() {
 
       {sent && (
         <p className="muted small" role="status">
-          Последнее, что отправлено боту: {describeDays(sent.days)} в {sent.time}. Бот подтверждает настройку
-          сообщением в чате. Если сообщения нет, нажми кнопку ещё раз.
+          Отправлено боту: {describeDays(sent.days)} в {sent.time}. Бот подтвердит это сообщением в чате; если его нет, нажми кнопку ещё раз.
         </p>
       )}
 
       <p className="muted small">
-        После нажатия откроется чат с ботом: если это первый раз, нажми там «Начать». Чтобы получать напоминания,
-        бота нельзя блокировать. Если заблокируешь, расписание удалится само.
+        Откроется чат с ботом (в первый раз нажми там «Начать»). Если заблокировать бота, напоминания прекратятся.
       </p>
       <p className="muted small">
         Боту передаются только время, дни и часовой пояс. Записи из журнала остаются только у тебя.

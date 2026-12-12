@@ -11,6 +11,19 @@ import BackupReminder from './BackupReminder'
 import Overview from './Overview'
 import SettingsScreen from './SettingsScreen'
 import { remindersConfigured } from './reminders'
+import { showCheck } from './checkmark'
+import CheckmarkOverlay from './CheckmarkOverlay'
+import {
+  commonForms,
+  commonRoutes,
+  commonUnits,
+  formChoicesFor,
+  localFormsFor,
+  localRoutesFor,
+  localUnitsFor,
+  routeChoicesFor,
+  unitChoicesFor,
+} from './choices'
 import WinkSmile from './WinkSmile'
 import FirstRunNotice from './FirstRunNotice'
 import { formatDateLong, formatDateTime, formatTime, useSettings } from './settings'
@@ -71,60 +84,24 @@ const initialSubstances: Substance[] = builtinSubstanceDefinitions.map(item => (
   archived: false,
 }))
 
-type ChoiceOption = {
-  icon: string
-  label: string
-}
-
 type LastChoice = {
   route: string
   form: string
 }
 
 type UnitCatalogItem = {
-  recommendedUnits: string[]
   defaultUnit: string
 }
 
 type SubstanceCatalogItem = {
-  routes: string[]
-  forms: string[]
   defaultRoute: string
   defaultForm: string
 }
 
-const routeOptions: ChoiceOption[] = [
-  { icon: '💊', label: 'Перорально' },
-  { icon: '👃', label: 'Интраназально' },
-  { icon: '🚬', label: 'Курение' },
-  { icon: '💉', label: 'Инъекционно' },
-  { icon: '🌫️', label: 'Вдыхание паров / газов' },
-  { icon: '👅', label: 'Через слизистые' },
-  { icon: '🩹', label: 'Трансдермально' },
-  { icon: '➕', label: 'Другой способ' },
-]
-
-const unitOptions = ['мг', 'мкг', 'г', 'мл', 'таблетки', 'капсулы']
-
-const formOptions: ChoiceOption[] = [
-  { icon: '💊', label: 'Таблетка' },
-  { icon: '💊', label: 'Капсула' },
-  { icon: '🧂', label: 'Порошок / кристаллы' },
-  { icon: '🌿', label: 'Растительное сырьё' },
-  { icon: '💧', label: 'Жидкость / раствор' },
-  { icon: '🟤', label: 'Смола / экстракт / концентрат' },
-  { icon: '🍬', label: 'Съедобный продукт' },
-  { icon: '🃏', label: 'Марка' },
-  { icon: '🌫️', label: 'Газ' },
-  { icon: '🧩', label: 'Другая форма' },
-]
-
-// В таблице намеренно задано по одному базовому значению для каждого поля.
-// Остальные варианты остаются доступны в интерфейсе как альтернативы.
+// У каждого вещества задано по одному значению по умолчанию для каждого поля.
+// Общие и локальные варианты выбора описаны в choices.ts и доступны в интерфейсе как альтернативы.
 const substanceCatalog: Record<string, SubstanceCatalogItem> = Object.fromEntries(
   builtinSubstanceDefinitions.map(item => [item.id, {
-    routes: [item.route],
-    forms: [item.form],
     defaultRoute: item.route,
     defaultForm: item.form,
   }]),
@@ -132,7 +109,6 @@ const substanceCatalog: Record<string, SubstanceCatalogItem> = Object.fromEntrie
 
 const unitCatalog: Record<string, UnitCatalogItem> = Object.fromEntries(
   builtinSubstanceDefinitions.map(item => [item.id, {
-    recommendedUnits: [item.recordUnit],
     defaultUnit: item.defaultUnit,
   }]),
 )
@@ -351,8 +327,9 @@ function loadStoredData(source?: Raw): {
       ? parsed.customRoutes.filter((value: unknown): value is string => typeof value === 'string')
       : []
     const legacyRoutes = entries
-      .map(entry => typeof entry.route === 'string' ? entry.route.trim() : '')
-      .filter(value => value && !routeOptions.some(option => option.label === value))
+      .map(entry => ({ id: entry.substanceId, value: typeof entry.route === 'string' ? entry.route.trim() : '' }))
+      .filter(({ id, value }) => value && ![...commonRoutes, ...localRoutesFor(id)].some(option => option.label === value))
+      .map(({ value }) => value)
     const customRoutes = [...new Set([...savedRoutes, ...legacyRoutes])]
       .filter(value => !deletedCustomRoutes.includes(value))
 
@@ -360,8 +337,9 @@ function loadStoredData(source?: Raw): {
       ? parsed.customForms.filter((value: unknown): value is string => typeof value === 'string' && Boolean(value.trim()))
       : []
     const legacyForms = entries
-      .map(entry => typeof entry.form === 'string' ? entry.form.trim() : '')
-      .filter(value => value && !formOptions.some(option => option.label === value))
+      .map(entry => ({ id: entry.substanceId, value: typeof entry.form === 'string' ? entry.form.trim() : '' }))
+      .filter(({ id, value }) => value && ![...commonForms, ...localFormsFor(id)].some(option => option.label === value))
+      .map(({ value }) => value)
     const customForms = [...new Set([...savedForms, ...legacyForms])]
       .filter(value => !deletedCustomForms.includes(value))
 
@@ -369,8 +347,9 @@ function loadStoredData(source?: Raw): {
       ? parsed.customUnits.filter((value: unknown): value is string => typeof value === 'string' && Boolean(value.trim()))
       : []
     const legacyUnits = entries
-      .map(entry => typeof entry.unit === 'string' ? entry.unit.trim() : '')
-      .filter(value => value && !unitOptions.includes(value))
+      .map(entry => ({ id: entry.substanceId, value: typeof entry.unit === 'string' ? entry.unit.trim() : '' }))
+      .filter(({ id, value }) => value && !commonUnits.includes(value) && !localUnitsFor(id).includes(value))
+      .map(({ value }) => value)
     const customUnits = [...new Set([...savedCustomUnits, ...legacyUnits])]
       .filter(value => !deletedCustomUnits.includes(value))
 
@@ -617,22 +596,18 @@ function App() {
   const editingOriginalEntry = editingEntryId
     ? entries.find(entry => entry.id === editingEntryId)
     : undefined
+  // Сначала показываем характерные для вещества варианты (по умолчанию, затем локальные),
+  // потом остальные общие. Ничего не скрываем: общие варианты доступны для любого вещества.
   const availableUnits = [
-    ...(selectedUnitCatalog?.recommendedUnits ?? unitOptions),
-    ...unitOptions.filter(option => !(selectedUnitCatalog?.recommendedUnits ?? unitOptions).includes(option)),
-    ...customUnits.filter(option => !unitOptions.includes(option) && !deletedCustomUnits.includes(option)),
+    ...unitChoicesFor(substanceId, selectedUnitCatalog?.defaultUnit),
+    ...customUnits.filter(option => !commonUnits.includes(option) && !localUnitsFor(substanceId).includes(option) && !deletedCustomUnits.includes(option)),
   ]
   // Единица из редактируемой записи всегда остаётся доступной, даже если её убрали из списка.
   if (unit && !availableUnits.includes(unit)) {
     availableUnits.unshift(unit)
   }
-  // Сначала показываем характерные для вещества варианты, но не скрываем остальные.
-  const availableRouteOptions = selectedCatalog
-    ? [...routeOptions.filter(option => selectedCatalog.routes.includes(option.label)), ...routeOptions.filter(option => !selectedCatalog.routes.includes(option.label))]
-    : routeOptions
-  const availableFormOptions = selectedCatalog
-    ? [...formOptions.filter(option => selectedCatalog.forms.includes(option.label)), ...formOptions.filter(option => !selectedCatalog.forms.includes(option.label))]
-    : formOptions
+  const availableRouteOptions = routeChoicesFor(substanceId, selectedCatalog?.defaultRoute)
+  const availableFormOptions = formChoicesFor(substanceId, selectedCatalog?.defaultForm)
 
   useEffect(() => {
     try {
@@ -871,7 +846,7 @@ function App() {
         item.id !== id &&
         normalizeSubstanceTerm(item.name) === normalizeSubstanceTerm(cleanName),
     ) || findBuiltinMatchesByNameOrAlias(cleanName).length > 0) {
-      void showAlert('Такое название уже используется (в том числе как название или синоним базового вещества).')
+      void showAlert('Такое название уже занято (в том числе синонимом базового вещества).')
       return
     }
 
@@ -883,6 +858,7 @@ function App() {
     ))
     // Текст в поле формы должен соответствовать выбранному веществу.
     if (substanceId === id) setSubstanceSearch(cleanName)
+    showCheck()
   }
 
   async function archiveSubstance(id: string) {
@@ -907,12 +883,14 @@ function App() {
     if (historySubstanceFilter === id) {
       setHistorySubstanceFilter('all')
     }
+    showCheck()
   }
 
   function restoreSubstance(id: string) {
     setSubstances(previous => previous.map(item =>
       item.id === id ? { ...item, archived: false } : item,
     ))
+    showCheck()
   }
 
   async function clearSubstanceHistory(id: string) {
@@ -935,6 +913,7 @@ function App() {
       resetForm()
       setTab('history')
     }
+    showCheck()
   }
 
   async function deleteCustomSubstance(id: string) {
@@ -976,6 +955,7 @@ function App() {
     if (historySubstanceFilter === id) {
       setHistorySubstanceFilter('all')
     }
+    showCheck()
   }
 
   async function deleteCustomRoute(value: string) {
@@ -985,6 +965,7 @@ function App() {
     if (!(await showConfirm(`Удалить пользовательский способ «${value}»?${details} Он больше не будет доступен для новых записей.`))) return
 
     setCustomRoutes(previous => previous.filter(item => item !== value))
+    showCheck()
     setDeletedCustomRoutes(previous => [...new Set([...previous, value])])
     setLastChoices(previous => Object.fromEntries(Object.entries(previous).map(([id, choice]) => [id, {
       ...choice,
@@ -1000,6 +981,7 @@ function App() {
     if (!(await showConfirm(`Удалить пользовательскую форму «${value}»?${details} Она больше не будет доступна для новых записей.`))) return
 
     setCustomForms(previous => previous.filter(item => item !== value))
+    showCheck()
     setDeletedCustomForms(previous => [...new Set([...previous, value])])
     setLastChoices(previous => Object.fromEntries(Object.entries(previous).map(([id, choice]) => [id, {
       ...choice,
@@ -1009,12 +991,13 @@ function App() {
   }
 
   async function deleteCustomUnit(value: string) {
-    if (!customUnits.includes(value) || unitOptions.includes(value)) return
+    if (!customUnits.includes(value) || commonUnits.includes(value)) return
     const count = entries.filter(entry => entry.unit === value).length
     const details = count ? ` В ${count} ${count === 1 ? 'записи' : 'записях'} исходная единица останется без изменений.` : ''
     if (!(await showConfirm(`Удалить пользовательскую единицу «${value}»?${details} Она больше не будет доступна для новых записей.`))) return
 
     setCustomUnits(previous => previous.filter(item => item !== value))
+    showCheck()
     setDeletedCustomUnits(previous => [...new Set([...previous, value])])
     setLastUnitChoices(previous => Object.fromEntries(Object.entries(previous).map(([id, choice]) => [id, choice === value ? '' : choice])))
     if (!(editingOriginalEntry?.unit === value)) setUnit(current => current === value ? (unitCatalog[substanceId]?.defaultUnit ?? 'мг') : current)
@@ -1150,6 +1133,7 @@ function App() {
 
     resetForm()
     setTab('history')
+    showCheck()
     }
 
     // Запись на дату, для которой подтверждено отсутствие приёма этого вещества: противоречие, решает пользователь.
@@ -1170,6 +1154,7 @@ function App() {
   async function deleteEntry(id: string) {
     if (await showConfirm('Удалить эту запись?')) {
       setEntries(previous => previous.filter(item => item.id !== id))
+      showCheck()
     }
   }
 
@@ -1212,8 +1197,9 @@ function App() {
 
     if (how === 'copy') {
       const ok = await copyText(content)
+      if (ok) showCheck()
       setBackupStatus(ok
-        ? 'Скопировано. Вставь текст в заметки или в любое место, где он сохранится.'
+        ? 'Скопировано. Вставь текст в заметки или другое надёжное место.'
         : 'Не удалось скопировать. Попробуй «Сохранить файл».')
       return
     }
@@ -1223,8 +1209,9 @@ function App() {
       : `uselog-journal-${fileStamp()}.txt`
     const result = await deliverFile(name, kind === 'json' ? 'application/json' : 'text/plain', content)
 
+    if (result === 'shared' || result === 'downloaded') showCheck()
     if (result === 'shared') setBackupStatus('Готово. Выбери, куда сохранить файл.')
-    else if (result === 'downloaded') setBackupStatus('Файл отправлен на скачивание. Если он не появился, нажми «Скопировать» и сохрани текст вручную.')
+    else if (result === 'downloaded') setBackupStatus('Файл отправлен на скачивание. Если не появился, нажми «Скопировать».')
     else if (result === 'cancelled') setBackupStatus('Сохранение отменено.')
     else setBackupStatus('Не удалось создать файл. Попробуй «Скопировать».')
   }
@@ -1297,7 +1284,7 @@ function App() {
     setImportText('')
     setBackupStatus('')
     setHistoryTool(null)
-    await showAlert(`Готово. Добавлено записей: ${result.addedEntries}${result.addedAbsences > 0 ? `, отметок отсутствия приёма: ${result.addedAbsences}` : ''}${result.addedLimits > 0 ? `, лимитов: ${result.addedLimits}` : ''}.`)
+    showCheck()
   }
 
   // ── Отсутствие приёма и лимиты ──────────────────────────────────
@@ -1318,20 +1305,20 @@ function App() {
     }
     setAbsences(previous => [...previous, ...created])
     setAbsenceOpen(false)
-    void showAlert(
-      `Готово. Создано отметок: ${created.length}.${deleteIds.size > 0 ? ` Удалено записей: ${deleteIds.size}.` : ''}`,
-    )
+    showCheck()
   }
 
   async function cancelAbsence(id: string) {
     if (!(await showConfirm('Отменить отметку отсутствия приёма? Записи журнала и другие отметки не изменятся.'))) return
     setAbsences(previous => previous.filter(item => item.id !== id))
+    showCheck()
   }
 
   async function resolveDayConflict(sid: string, day: string, keep: 'entries' | 'absence') {
     if (keep === 'entries') {
       if (!(await showConfirm('Убрать отметку «приёма не было» за этот день и оставить записи? Записи не изменятся.'))) return
       setAbsences(previous => previous.filter(item => !(item.substanceId === sid && item.date === day)))
+      showCheck()
       return
     }
     const ids = entries
@@ -1341,9 +1328,11 @@ function App() {
     if (!(await showConfirm(`Оставить отметку и удалить записи за этот день: ${ids.length}? Это действие нельзя отменить.`))) return
     setEntries(previous => previous.filter(entry => !ids.includes(entry.id)))
     if (editingEntryId && ids.includes(editingEntryId)) resetForm()
+    showCheck()
   }
 
   function setSubstanceLimits(sid: string, next: SubstanceLimits) {
+    showCheck()
     setLimits(previous => {
       const copy = { ...previous }
       if (Object.keys(next).length === 0) delete copy[sid]
@@ -1371,6 +1360,7 @@ function App() {
       // Недоступное хранилище не должно мешать удалению.
     }
     setHistoryTool(null)
+    showCheck()
   }
 
   async function importFromFile(event: React.ChangeEvent<HTMLInputElement>) {
@@ -1603,10 +1593,10 @@ function App() {
                   </option>
                 ))}
               </select>
-              {customUnits.filter(option => !unitOptions.includes(option)).length > 0 && (
+              {customUnits.filter(option => !commonUnits.includes(option)).length > 0 && (
                 <div className="custom-option-manager">
                   <span className="custom-option-manager-title">Мои единицы</span>
-                  {customUnits.filter(option => !unitOptions.includes(option)).map(option => (
+                  {customUnits.filter(option => !commonUnits.includes(option)).map(option => (
                     <div className="custom-option-row" key={`unit-manager-${option}`}>
                       <span>{option}</span>
                       <button type="button" className="remove-option-button" onClick={() => deleteCustomUnit(option)} aria-label={`Удалить единицу ${option}`} title="Удалить вариант">×</button>
@@ -1636,7 +1626,7 @@ function App() {
                     onClick={() => {
                       const value = customUnitDraft.trim()
                       if (!value) return
-                      const existing = [...unitOptions, ...customUnits].find(
+                      const existing = [...commonUnits, ...localUnitsFor(substanceId), ...customUnits].find(
                         option => option.toLocaleLowerCase('ru-RU') === value.toLocaleLowerCase('ru-RU'),
                       )
                       const selectedValue = existing ?? value
@@ -1647,6 +1637,7 @@ function App() {
                       setUnit(selectedValue)
                       setCustomUnitDraft('')
                       setShowCustomUnitInput(false)
+                      showCheck()
                     }}
                   >
                     Добавить
@@ -1737,7 +1728,7 @@ function App() {
                       const value = customRouteDraft.trim()
                       if (!value) return
                       const existing = [
-                        ...routeOptions.map(option => option.label),
+                        ...availableRouteOptions.map(option => option.label),
                         ...customRoutes,
                       ].find(option => option.toLocaleLowerCase('ru-RU') === value.toLocaleLowerCase('ru-RU'))
                       const selectedValue = existing ?? value
@@ -1749,6 +1740,7 @@ function App() {
                       setCustomRouteDraft('')
                       setShowCustomRouteInput(false)
                       setRouteExpanded(false)
+                      showCheck()
                     }}
                   >
                     Добавить
@@ -1836,7 +1828,7 @@ function App() {
                       const value = customFormDraft.trim()
                       if (!value) return
                       const existing = [
-                        ...formOptions.map(option => option.label),
+                        ...availableFormOptions.map(option => option.label),
                         ...customForms,
                       ].find(option => option.toLocaleLowerCase('ru-RU') === value.toLocaleLowerCase('ru-RU'))
                       const selectedValue = existing ?? value
@@ -1848,6 +1840,7 @@ function App() {
                       setCustomFormDraft('')
                       setShowCustomFormInput(false)
                       setFormExpanded(false)
+                      showCheck()
                     }}
                   >
                     Добавить
@@ -1905,14 +1898,13 @@ function App() {
           )}
 
           <p className="hint">
-            Время приёма и время внесения записи сохраняются отдельно.
-            Можно внести событие задним числом.
+            Можно вносить задним числом.
           </p>
         </form>
 
         <section className="panel absence-entry">
           <p className="muted small">
-            Если в какой-то день приёма не было, это можно отметить отдельно. Отметка необязательна и не является записью о приёме.
+            Если в какой-то день приёма не было, это можно отметить. Необязательно.
           </p>
           <button type="button" className="secondary-button" onClick={() => setAbsenceOpen(true)}>
             Отсутствие приёма
@@ -2196,7 +2188,7 @@ function App() {
             <span className="muted">{visibleActive.length}</span>
           </div>
           <p className="muted small">
-            Они доступны для новых записей, отображаются в истории и участвуют в аналитике.
+            Доступны для новых записей, видны в истории и аналитике. Вещества из справочника появляются здесь после первой записи.
           </p>
 
           {activeBuiltin.length > 0 && (
@@ -2214,7 +2206,7 @@ function App() {
           </div>
 
           <p className="hint">
-            Чтобы добавить своё вещество, начни вводить его название в поле на вкладке «Записать» и выбери «Добавить».
+            Своё вещество добавляется на вкладке «Записать»: введи название и выбери «Добавить».
           </p>
         </section>
 
@@ -2224,7 +2216,7 @@ function App() {
             <span className="muted">{archivedSubstances.length}</span>
           </div>
           <p className="muted small">
-            Архивные вещества скрыты из журнала и аналитики. Их записи сохраняются и вернутся после восстановления.
+            Скрыты из журнала и аналитики. Записи сохраняются и вернутся после восстановления.
           </p>
           {archivedSubstances.length === 0
             ? <div className="empty"><strong>Архив пуст</strong></div>
@@ -2292,8 +2284,7 @@ function App() {
               <h2>Загрузка из резервной копии</h2>
               <p className="tool-choice">Ты выбрал(а): загрузить записи из копии.</p>
               <p className="muted small">
-                Записи из копии добавятся к текущим. Существующие записи не изменятся и не удалятся,
-                повторы будут пропущены. Перед добавлением приложение покажет, сколько записей новых.
+                Записи из копии добавятся к текущим. Ничего не удалится и не изменится, повторы пропустятся. Перед добавлением будет показано, сколько записей новых.
               </p>
 
               <input
@@ -2392,7 +2383,7 @@ function App() {
           entries={visibleEntries}
           absences={absences}
           limits={limits}
-          unitChoices={[...unitOptions, ...customUnits.filter(option => !unitOptions.includes(option) && !deletedCustomUnits.includes(option))]}
+          unitChoices={[...commonUnits, ...customUnits.filter(option => !commonUnits.includes(option) && !deletedCustomUnits.includes(option))]}
           onSetLimits={setSubstanceLimits}
           onCancelAbsence={cancelAbsence}
           onResolveConflict={resolveDayConflict}
@@ -2402,13 +2393,8 @@ function App() {
         </div>
 
         <p className="hint">
-          Отсутствие записи не означает отсутствие приёма.
-          Неизвестные дни не считаются днями без употребления.
-          Мкг, мг и г суммируются вместе, остальные единицы считаются отдельно.
-          Лимиты — только числа, которые задал ты сам(а).
-          Записи с неизвестным количеством в лимитах не учитываются.
-          Приблизительные количества включаются в суммы
-          и отмечаются знаком ≈.
+          Пустое место на графиках — в журнале нет записей, это не значит «приёма не было».
+          Мкг, мг и г суммируются вместе, остальные единицы — отдельно. Знак ≈ — приблизительное количество.
         </p>
       </>
     )
@@ -2453,6 +2439,8 @@ function App() {
         {tab === 'analytics' && renderAnalytics()}
         {tab === 'substances' && renderSubstances()}
       </main>
+
+      <CheckmarkOverlay />
 
       <nav className="bottom-nav">
         <button

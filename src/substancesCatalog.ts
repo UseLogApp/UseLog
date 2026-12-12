@@ -50,7 +50,7 @@ export const builtinSubstanceDefinitions = [
     ],
     "catalogOrder": 3,
     "form": "Порошок / кристаллы",
-    "route": "Вдыхание паров / газов",
+    "route": "Курение",
     "recordUnit": "мг",
     "defaultUnit": "мг"
   },
@@ -68,7 +68,7 @@ export const builtinSubstanceDefinitions = [
     ],
     "catalogOrder": 4,
     "form": "Порошок / кристаллы",
-    "route": "Вдыхание паров / газов",
+    "route": "Интраназально",
     "recordUnit": "мг",
     "defaultUnit": "мг"
   },
@@ -219,7 +219,7 @@ export const builtinSubstanceDefinitions = [
       "duragesic"
     ],
     "catalogOrder": 13,
-    "form": "Другая форма",
+    "form": "Пластырь",
     "route": "Трансдермально",
     "recordUnit": "мкг",
     "defaultUnit": "мкг"
@@ -329,7 +329,7 @@ export const builtinSubstanceDefinitions = [
     ],
     "catalogOrder": 20,
     "form": "Порошок / кристаллы",
-    "route": "Вдыхание паров / газов",
+    "route": "Курение",
     "recordUnit": "мг",
     "defaultUnit": "мг"
   },
@@ -362,7 +362,7 @@ export const builtinSubstanceDefinitions = [
     ],
     "catalogOrder": 22,
     "form": "Порошок / кристаллы",
-    "route": "Вдыхание паров / газов",
+    "route": "Курение",
     "recordUnit": "мг",
     "defaultUnit": "мг"
   },
@@ -596,10 +596,10 @@ export const builtinSubstanceDefinitions = [
       "масло"
     ],
     "catalogOrder": 37,
-    "form": "Растительное сырьё",
-    "route": "Вдыхание паров / газов",
-    "recordUnit": "г",
-    "defaultUnit": "г"
+    "form": "Цветы / соцветия",
+    "route": "Курение",
+    "recordUnit": "мг",
+    "defaultUnit": "мг"
   },
   {
     "id": "sub_039",
@@ -615,10 +615,10 @@ export const builtinSubstanceDefinitions = [
       "cubensis"
     ],
     "catalogOrder": 38,
-    "form": "Другая форма",
+    "form": "Свежие грибы",
     "route": "Перорально",
-    "recordUnit": "г",
-    "defaultUnit": "г"
+    "recordUnit": "мг",
+    "defaultUnit": "мг"
   },
   {
     "id": "sub_040",
@@ -630,10 +630,10 @@ export const builtinSubstanceDefinitions = [
       "fly agaric"
     ],
     "catalogOrder": 39,
-    "form": "Другая форма",
+    "form": "Свежие грибы",
     "route": "Перорально",
-    "recordUnit": "г",
-    "defaultUnit": "г"
+    "recordUnit": "мг",
+    "defaultUnit": "мг"
   },
   {
     "id": "sub_041",
@@ -645,10 +645,10 @@ export const builtinSubstanceDefinitions = [
       "panther cap"
     ],
     "catalogOrder": 40,
-    "form": "Другая форма",
+    "form": "Свежие грибы",
     "route": "Перорально",
-    "recordUnit": "г",
-    "defaultUnit": "г"
+    "recordUnit": "мг",
+    "defaultUnit": "мг"
   },
   {
     "id": "pregabalin",
@@ -1253,7 +1253,7 @@ export const builtinSubstanceDefinitions = [
     ],
     "catalogOrder": 79,
     "form": "Газ",
-    "route": "Вдыхание паров / газов",
+    "route": "Вдыхание газа",
     "recordUnit": "г",
     "defaultUnit": "г"
   },
@@ -1270,7 +1270,7 @@ export const builtinSubstanceDefinitions = [
     ],
     "catalogOrder": 80,
     "form": "Растительное сырьё",
-    "route": "Вдыхание паров / газов",
+    "route": "Курение",
     "recordUnit": "мг",
     "defaultUnit": "мг"
   },
@@ -1285,7 +1285,7 @@ export const builtinSubstanceDefinitions = [
     ],
     "catalogOrder": 81,
     "form": "Жидкость / раствор",
-    "route": "Другой способ",
+    "route": "",
     "recordUnit": "мг",
     "defaultUnit": "мг"
   },

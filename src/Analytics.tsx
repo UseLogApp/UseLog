@@ -1,4 +1,5 @@
 /* eslint-disable react-refresh/only-export-components -- вспомогательные функции общей аналитики (Overview) используют те же расчёты */
+import { localUnitsFor } from './choices'
 import {
   Fragment,
   useEffect,
@@ -783,7 +784,7 @@ function ActivityCalendar({
         </p>
       )}
       <p className="muted tiny legend-note">
-        Серые дни — записей нет. Это не означает, что приёма не было.
+        Серые дни — записей нет.
       </p>
     </div>
   )
@@ -1392,8 +1393,8 @@ export default function Analytics({
       sheetLimitLines = periodLimitLines(sheet.from, sheet.to, limInfo, lim)
       sheetSubtitle = sheetRows.length > 0 ? eventsWord(sheetRows.length) : 'Нет записей'
       sheetEmpty = sheetHour !== undefined
-        ? 'В этот час в журнале нет записей. Это не означает, что приёма не было.'
-        : 'За этот период в журнале нет записей. Это не означает, что приёма не было.'
+        ? 'В этот час записей нет.'
+        : 'За этот период записей нет.'
       sheetJump = { substanceId: activeId, from: sheet.from, to: sheet.to }
     } else {
       sheetRows = view.periodRows.filter(row => row.wd === sheet.wd && row.block === sheet.block)
@@ -1545,7 +1546,7 @@ export default function Analytics({
 
         {current.events === 0 && (
           <p className="muted small analytics-empty-note">
-            В выбранном периоде в журнале нет записей по этому веществу. Это не означает, что приёма не было.
+            В выбранном периоде записей по этому веществу нет. Попробуй другой период.
             Попробуй другой период.
           </p>
         )}
@@ -1554,8 +1555,7 @@ export default function Analytics({
           <div className="chart-block">
             <h4>Количества за период</h4>
             <p className="muted small">
-              Мкг, мг и г суммируются вместе. Остальные единицы (мл, таблетки, капсулы, свои единицы) считаются каждая отдельно.
-              Записи остаются в тех единицах, в которых были внесены.
+              Мкг, мг и г суммируются вместе, остальные единицы — каждая отдельно. Записи не меняются.
             </p>
             {unitList.some(unit => unit.unit === MASS_GROUP) && (
               <div className="chip-row chip-row-compact" role="group" aria-label="Единица показа массы">
@@ -1617,8 +1617,8 @@ export default function Analytics({
           <h4>События по {unitWord}</h4>
           <p className="muted small">
             {hourly
-              ? 'Число событий, внесённых в журнал, по часам суток. Нажми на столбец — откроются записи этого часа.'
-              : 'Число событий, внесённых в журнал. Нажми на столбец — откроются записи.'}
+              ? 'События по часам суток. Нажми на столбец, чтобы открыть записи.'
+              : 'Число событий. Нажми на столбец, чтобы открыть записи.'}
           </p>
           <BarChart
             bars={eventBars}
@@ -1631,7 +1631,7 @@ export default function Analytics({
             ariaLabel={`События по ${unitWord}. Стрелки влево и вправо переключают столбцы`}
             hint="Наведи или нажми на столбец, чтобы увидеть значение"
           />
-          <p className="chart-note">Пустое место — в журнале нет записей. Это не показатель отсутствия приёма.</p>
+          <p className="chart-note">Пустое место — записей нет.</p>
           {lim.event && (
             <>
               <LimitLegend />
@@ -1688,7 +1688,7 @@ export default function Analytics({
                   <p className="chart-note">
                     {hourly
                       ? 'Цветная часть столбца — события, достигшие лимита на событие или превысившие его. Лимиты на день и неделю относятся ко всему дню и показаны строками ниже. '
-                      : 'Цвет столбца — лимит на день (в недельном виде — на неделю), цветная часть оси — лимит на неделю, цветная часть столбца — события, достигшие лимита на событие или превысившие его. '}
+                      : 'Цвет столбца — лимит на день (в недельном виде — на неделю). Цвет на оси — лимит на неделю. Цветная часть столбца — события на уровне лимита на событие или выше. '}
                     Записи с неизвестным количеством и записи в несовместимых единицах в расчёте лимитов не учитываются.
                   </p>
                   {hourlyLimitLines.map(line => <p className="chart-note" key={line}>{line}</p>)}
@@ -1801,7 +1801,7 @@ export default function Analytics({
               </tbody>
             </table>
             <p className="chart-note">
-              Сравнение отражает только то, что внесено в журнал. Оно зависит от того, насколько полно записи велись в оба периода.
+              Сравнение показывает только внесённые записи: если период велся неполно, результат искажается.
             </p>
           </Fold>
         )}
@@ -1831,7 +1831,7 @@ export default function Analytics({
         <LimitsDialog
           substanceName={substance.name}
           current={lim}
-          unitChoices={unitChoices}
+          unitChoices={[...localUnitsFor(activeId), ...unitChoices.filter(item => !localUnitsFor(activeId).includes(item))]}
           defaultUnit={rows.length > 0 ? rows[rows.length - 1].entry.unit : unitChoices[0] ?? 'мг'}
           onSave={next => {
             onSetLimits(activeId, next)
