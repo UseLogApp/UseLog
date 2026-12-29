@@ -12,6 +12,7 @@ type EntryLite = {
   takenAt: string
   approximate: boolean
   unknown: boolean
+  kind?: 'day'
 }
 
 export type AbsencePlan = {
@@ -180,7 +181,8 @@ export default function AbsenceDialog({
         {step === 'select' ? (
           <>
             <p className="muted small">
-              Отметь дни, в которые приёма не было. Это необязательно: день без записи и без отметки значит «нет сведений». Отметка не считается событием и не влияет на суммы.
+              Здесь можно отметить дни, в которые приёма не было. Это необязательно: день без записи и без отметки
+              по-прежнему ничего не означает. Отметки не считаются событиями и не создают нулевых количеств.
             </p>
 
             <div className="control-label">ЧТО ПОДТВЕРЖДАЕМ</div>
@@ -225,7 +227,7 @@ export default function AbsenceDialog({
                 )
               })}
             </div>
-            <p className="muted tiny">Пунктир — отметка уже есть. Пока не нажата кнопка внизу, ничего не сохраняется.</p>
+            <p className="muted tiny">Будущие даты недоступны. Пунктир — отметка уже есть. Выбор предварительный: пока не нажата кнопка внизу, ничего не сохраняется.</p>
 
             {dates.length > 0 && (
               <div className="absence-picked">
@@ -251,14 +253,15 @@ export default function AbsenceDialog({
         ) : (
           <>
             <p className="small">
-              В некоторые из выбранных дней уже есть записи, это противоречит отметке «приёма не было». Выбери, что оставить для каждого дня. Ничего не удалится без твоего согласия.
+              В некоторые из выбранных дней уже есть записи. Это противоречит отметке «приёма не было».
+              Выбери для каждого дня, какие сведения оставить. Ничего не удаляется без твоего согласия.
             </p>
             {conflictDates.map(date => (
               <div className="conflict-block" key={date}>
                 <strong>{formatDateLong(keyToDate(date))}</strong>
                 <ul className="conflict-list">
                   {conflictsFor(date).map(entry => (
-                    <li key={entry.id}>{formatTime(new Date(entry.takenAt))} · {nameOf(entry.substanceId)} · {entryText(entry)}</li>
+                    <li key={entry.id}>{entry.kind === 'day' ? 'за весь день' : formatTime(new Date(entry.takenAt))} · {nameOf(entry.substanceId)} · {entryText(entry)}</li>
                   ))}
                 </ul>
                 {scope === 'all' && (

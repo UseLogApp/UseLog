@@ -1,15 +1,14 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { dayShort, eventsWord } from './Analytics'
-import { formatTime } from './settings'
+import { dayShort, recordsText, timeOf } from './Analytics'
 import OvSheet, { type OvSheetData } from './OvSheet'
-import { dayCounts, eventLine, matrixColumns, rowsInColumn, type MatrixColumn, type OvCtx } from './overviewModel'
+import { dayCounts, eventLine, hasDayTotals, matrixColumns, rowsInRange, rowsInColumn, type MatrixColumn, type OvCtx } from './overviewModel'
 
 export default function OvMatrix({ ctx }: { ctx: OvCtx }) {
   const [sheet, setSheet] = useState<OvSheetData | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
 
   const model = useMemo(() => {
-    const { columns, weekly, hourly } = matrixColumns(ctx.from, ctx.to)
+    const { columns, weekly, hourly } = matrixColumns(ctx.from, ctx.to, hasDayTotals(ctx))
     const rows = ctx.subs.map(sub => {
       const all = ctx.rowsBySub.get(sub.id) ?? []
       const abs = ctx.absBySub.get(sub.id)
@@ -27,7 +26,9 @@ export default function OvMatrix({ ctx }: { ctx: OvCtx }) {
           count = rowsInColumn(all, col).length
           if (abs?.has(col.from)) absent = 1
         }
-        return { count, absent }
+        const inCell = rowsInColumn(all, col)
+        const totals = inCell.filter(row => row.isDay).length
+        return { count, absent, totals, text: recordsText(inCell), events: rowsInRange(inCell, col.from, col.to).length - totals }
       })
       return { sub, cells }
     })
@@ -59,9 +60,9 @@ export default function OvMatrix({ ctx }: { ctx: OvCtx }) {
     setSheet({
       title: sub.name,
       subtitle: col.hour !== undefined
-        ? `${dayShort(col.from, true)}, ${hourRange(col.hour)} · ${eventsWord(rows.length)}`
-        : col.from === col.to ? dayShort(col.from, true) : `${dayShort(col.from)} – ${dayShort(col.to, true)} · ${eventsWord(rows.length)}`,
-      lines: rows.map(row => `${col.from === col.to ? '' : `${dayShort(row.day)}, `}${eventLine(row, formatTime(new Date(row.time)))}`),
+        ? `${dayShort(col.from, true)}, ${hourRange(col.hour)} · ${recordsText(rows)}`
+        : col.from === col.to ? dayShort(col.from, true) : `${dayShort(col.from)} – ${dayShort(col.to, true)} · ${recordsText(rows)}`,
+      lines: rows.map(row => `${col.from === col.to ? '' : `${dayShort(row.day)}, `}${eventLine(row, timeOf(row))}`),
       notes: abs.map(d => `${dayShort(d)}: подтверждено отсутствие приёма`),
     })
   }
@@ -95,11 +96,11 @@ export default function OvMatrix({ ctx }: { ctx: OvCtx }) {
                         style={cell.count > 0 ? { background: `rgba(${color}, ${0.25 + 0.75 * (cell.count / max)})` } : undefined}
                         tabIndex={0}
                         role="button"
-                        aria-label={`${sub.name}, ${col.hour !== undefined ? `${dayShort(col.from, true)}, ${hourRange(col.hour)}` : `${dayShort(col.from, true)}${col.from === col.to ? '' : ` – ${dayShort(col.to, true)}`}`}: ${eventsWord(cell.count)}`}
+                        aria-label={`${sub.name}, ${col.hour !== undefined ? `${dayShort(col.from, true)}, ${hourRange(col.hour)}` : `${dayShort(col.from, true)}${col.from === col.to ? '' : ` – ${dayShort(col.to, true)}`}`}: ${cell.text}`}
                         onClick={() => open(sub.id, col)}
                         onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') open(sub.id, col) }}
                       >
-                        {showNumbers && cell.count > 0 ? cell.count : cell.absent > 0 && cell.count === 0 && !model.hourly ? '○' : ''}
+                        {showNumbers && cell.count > 0 ? (cell.totals === 0 ? cell.count : cell.events === 0 ? 'Σ' : `${cell.events}Σ`) : cell.absent > 0 && cell.count === 0 && !model.hourly ? '○' : ''}
                       </td>
                     )
                   })}
@@ -114,7 +115,7 @@ export default function OvMatrix({ ctx }: { ctx: OvCtx }) {
           ? 'Колонки — часы суток, число — события за час.'
           : model.weekly ? 'Колонки — календарные недели (с понедельника), число — события за неделю.' : 'Колонки — дни, число — события за день.'}
         {' '}Если колонки не помещаются, матрицу можно прокрутить вбок{model.hourly ? ': справа вечер, слева ночь' : ': справа свежие дни, слева более ранние'}.
-        {' '}{model.hourly ? 'Пунктир — на этот день подтверждено отсутствие приёма.' : 'Пунктир с кружком — подтверждено отсутствие приёма.'} Пустая клетка — записей нет.
+        {' '}{model.hourly ? 'Пунктир — на этот день подтверждено отсутствие приёма.' : 'Пунктир с кружком — подтверждено отсутствие приёма.'} Σ — внесён итог за день (в цвете клетки считается как одна запись). Пустая клетка — записей нет, это не означает, что приёма не было.
         {' '}У каждого вещества свой цвет; насыщенность показывает, сколько событий в клетке по сравнению с самым «насыщенным» днём этого же вещества. Сравнивать яркость между разными веществами не нужно, для этого есть числа.
       </p>
       {sheet && <OvSheet data={sheet} onClose={() => setSheet(null)} />}

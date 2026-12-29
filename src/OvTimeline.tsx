@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { dayShort, diffDays, eventsWord, keyToDate, shiftKey } from './Analytics'
+import { dayShort, diffDays, eventsWord, keyToDate, shiftKey, timeOf } from './Analytics'
 import { formatTime } from './settings'
 import OvSheet, { type OvSheetData } from './OvSheet'
 import { eventLine, type OvCtx } from './overviewModel'
@@ -41,7 +41,7 @@ export default function OvTimeline({ ctx }: { ctx: OvCtx }) {
   const model = useMemo(() => {
     return ctx.subs.map(sub => {
       const info = ctx.limInfo.get(sub.id)
-      const inWindow = (ctx.rowsBySub.get(sub.id) ?? []).filter(row => row.time >= t0 && row.time < t1)
+      const inWindow = (ctx.rowsBySub.get(sub.id) ?? []).filter(row => !row.isDay && row.day >= startDay && row.day <= endDay)
       // Близкие точки объединяются, чтобы не накладываться.
       const clusters: Array<{ x: number; rows: typeof inWindow; state: 'normal' | 'near' | 'over' }> = []
       for (const row of inWindow) {
@@ -55,7 +55,8 @@ export default function OvTimeline({ ctx }: { ctx: OvCtx }) {
           clusters.push({ x: px, rows: [row], state })
         }
       }
-      return { sub, clusters }
+      const totals = (ctx.rowsBySub.get(sub.id) ?? []).filter(row => row.isDay && row.day >= startDay && row.day <= endDay)
+      return { sub, clusters, totals }
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ctx, t0, t1])
@@ -104,12 +105,25 @@ export default function OvTimeline({ ctx }: { ctx: OvCtx }) {
             </g>
           ))}
           {nowTime >= t0 && nowTime < t1 && <line x1={x(nowTime)} x2={x(nowTime)} y1={PT - 4} y2={H - 6} stroke="#f0f1f5" strokeDasharray="2 3" opacity="0.6" />}
-          {model.map(({ sub, clusters }, index) => {
+          {model.map(({ sub, clusters, totals }, index) => {
             const y = PT + index * ROW + ROW / 2
             return (
               <g key={sub.id}>
                 <line className="axis-line" x1={PL} x2={W - PR} y1={y} y2={y} opacity="0.35" />
                 <text x={PL - 6} y={y + 3} textAnchor="end" fontSize="12">{sub.name.length > 9 ? `${sub.name.slice(0, 8)}…` : sub.name}</text>
+                {totals.map(row => {
+                  const left = x(keyToDate(row.day).getTime())
+                  const width = Math.max(3, x(keyToDate(shiftKey(row.day, 1)).getTime()) - left - 1)
+                  const show = () => setSheet({ title: sub.name, subtitle: 'Итог за день', lines: [`${dayShort(row.day)}, ${eventLine(row, timeOf(row))}`], notes: [] })
+                  return (
+                    <g key={row.entry.id} className="ov-point" tabIndex={0} role="button" aria-label={`${sub.name}, ${dayShort(row.day)}: итог за день`}
+                      onClick={show} onKeyDown={event => { if (event.key === 'Enter') show() }}>
+                      <rect x={left} y={y - 7} width={width} height={14} rx={3} fill={`rgba(${ctx.colors.get(sub.id) ?? '100, 160, 130'}, .45)`} stroke={`rgb(${ctx.colors.get(sub.id) ?? '100, 160, 130'})`} />
+                      {width > 12 && <text x={left + width / 2} y={y + 3} textAnchor="middle" fontSize="9" fill="#f0f1f5">Σ</text>}
+                      <title>{`${dayShort(row.day)}: итог за день`}</title>
+                    </g>
+                  )
+                })}
                 {clusters.map((cluster, i) => {
                   const fill = cluster.state === 'over' ? OVER : cluster.state === 'near' ? NEAR : `rgb(${ctx.colors.get(sub.id) ?? '100, 160, 130'})`
                   const many = cluster.rows.length > 1
@@ -137,7 +151,8 @@ export default function OvTimeline({ ctx }: { ctx: OvCtx }) {
         </svg>
       </div>
       <p className="muted tiny">
-        Точка — событие, число в точке — несколько близких событий. У каждого вещества свой цвет. Оранжевая и красная точки — события на уровне лимита на событие или выше.
+        Точка — событие, число в точке — несколько близких событий. Полоса с Σ на весь день — итог за день. У каждого вещества свой цвет.
+        Оранжевая и красная точки — события, достигшие лимита на событие или превысившие его. Пустое место — записей нет, это не означает, что приёма не было.
       </p>
       {sheet && <OvSheet data={sheet} onClose={() => setSheet(null)} />}
     </div>

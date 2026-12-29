@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { dayShort, diffDays, eventsWord, keyToDate, plural, shiftKey } from './Analytics'
+import { dayShort, diffDays, eventsWord, keyToDate, plural, recordsText, shiftKey, timeOf } from './Analytics'
 import { formatTime } from './settings'
 import OvSheet, { type OvSheetData } from './OvSheet'
 import { eventLine, rowsInRange, type OvCtx } from './overviewModel'
@@ -56,8 +56,8 @@ export default function OvCompare({ ctx }: { ctx: OvCtx }) {
     if (absB?.has(day)) notes.push(`${b.name}: подтверждено отсутствие приёма`)
     setSheet({
       title: dayShort(day, true),
-      subtitle: events.length > 0 ? eventsWord(events.length) : 'Записей нет',
-      lines: events.map(({ row, name }) => eventLine(row, `${formatTime(new Date(row.time))} ${name}`)),
+      subtitle: events.length > 0 ? recordsText(events.map(item => item.row)) : 'Записей нет',
+      lines: events.map(({ row, name }) => eventLine(row, `${timeOf(row)}, ${name}`)),
       notes,
     })
   }
@@ -103,7 +103,7 @@ export default function OvCompare({ ctx }: { ctx: OvCtx }) {
   return (
     <div className="ov-compare">
       <p className="muted small">
-        Сравнение времени приёмов двух веществ. Показаны только совпадения во времени, не причины.
+        Сравнение времени приёмов двух веществ за выбранный период. Приложение показывает только совпадения во времени, а не причины и связи.
       </p>
       <div className="ov-pick">
         <label className="small">Вещество А
@@ -120,8 +120,8 @@ export default function OvCompare({ ctx }: { ctx: OvCtx }) {
       {aId && bId && aId === bId && <p className="field-error">Выбери два разных вещества.</p>}
 
       <div className="ov-legend small">
-        <span><i className="ov-dot" style={{ background: `rgb(${colorA})` }} />А — {a.name}: {eventsWord(rowsA.length)}</span>
-        <span><i className="ov-dot ov-diamond" style={{ background: `rgb(${colorB})` }} />Б — {b.name}: {eventsWord(rowsB.length)}</span>
+        <span><i className="ov-dot" style={{ background: `rgb(${colorA})` }} />А — {a.name}: {recordsText(rowsA)}</span>
+        <span><i className="ov-dot ov-diamond" style={{ background: `rgb(${colorB})` }} />Б — {b.name}: {recordsText(rowsB)}</span>
       </div>
 
       <div className="ov-headline">
@@ -173,7 +173,7 @@ export default function OvCompare({ ctx }: { ctx: OvCtx }) {
             <span><i className="ov-dot" style={{ background: `linear-gradient(135deg, rgb(${colorA}) 50%, rgb(${colorB}) 50%)` }} />оба</span>
             <span><i className="ov-dot ov-dashed" />подтверждено отсутствие А или Б</span>
           </div>
-          <p className="muted tiny">Серые дни — записей ни по А, ни по Б нет. Нажми на день, чтобы увидеть время приёмов.</p>
+          <p className="muted tiny">Серые дни — записей ни по А, ни по Б нет. Это не означает, что приёма не было. Нажми на день, чтобы увидеть время приёмов.</p>
         </div>
       )}
 
@@ -194,15 +194,19 @@ export default function OvCompare({ ctx }: { ctx: OvCtx }) {
               ))}
               {days.map((day, index) => {
                 const y = PT + index * ROW
-                const evA = rowsA.filter(row => row.day === day)
-                const evB = rowsB.filter(row => row.day === day)
+                const evA = rowsA.filter(row => row.day === day && !row.isDay)
+                const evB = rowsB.filter(row => row.day === day && !row.isDay)
+                const totalA = rowsA.some(row => row.day === day && row.isDay)
+                const totalB = rowsB.some(row => row.day === day && row.isDay)
                 return (
-                  <g key={day} className="ov-point" tabIndex={0} role="button" aria-label={`${dayShort(day, true)}: ${eventsWord(evA.length + evB.length)}`}
+                  <g key={day} className="ov-point" tabIndex={0} role="button" aria-label={`${dayShort(day, true)}: ${eventsWord(evA.length + evB.length)}${totalA ? ', итог за день по А' : ''}${totalB ? ', итог за день по Б' : ''}`}
                     onClick={() => openDay(day)}
                     onKeyDown={event => { if (event.key === 'Enter') openDay(day) }}>
                     <rect x={PL} y={y} width={W - PL - PR} height={ROW - 2} fill="transparent" />
                     <line className="axis-line" x1={PL} x2={W - PR} y1={y + ROW - 2} y2={y + ROW - 2} opacity="0.2" />
                     <text x={PL - 6} y={y + ROW / 2 + 3} textAnchor="end" fontSize="11">{dayShort(day)}</text>
+                    {totalA && <rect x={PL} y={y + 4} width={W - PL - PR} height={8} rx={3} fill={`rgb(${colorA})`} opacity="0.4" />}
+                    {totalB && <rect x={PL} y={y + 14} width={W - PL - PR} height={8} rx={3} fill={`rgb(${colorB})`} opacity="0.4" />}
                     {evA.map(row => (
                       <circle key={row.entry.id} cx={px(row.time, day)} cy={y + 8} r={5} fill={`rgb(${colorA})`} stroke="rgba(17,19,26,.6)" strokeWidth="1">
                         <title>{`${a.name} ${formatTime(new Date(row.time))}`}</title>
@@ -219,7 +223,8 @@ export default function OvCompare({ ctx }: { ctx: OvCtx }) {
             </svg>
           </div>
           <p className="muted tiny">
-            Строка — один день, слева направо 24 часа. Круг — А, ромб — Б: чем ближе точки, тем ближе приёмы по времени. Нажми на строку, чтобы увидеть время.
+            Каждая строка — один день, слева направо 24 часа. Круг — А, ромб — Б, широкая полоса — итог за день (без времени). Чем ближе точки друг к другу по горизонтали, тем ближе по времени приёмы.
+            Строка без точек — записей нет, это не означает, что приёма не было. Нажми на строку, чтобы увидеть время.
           </p>
         </div>
       )}

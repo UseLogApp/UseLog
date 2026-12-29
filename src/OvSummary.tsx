@@ -1,9 +1,9 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { dayShort, eventsWord } from './Analytics'
+import { dayShort, recordsText } from './Analytics'
 import { LIMIT_TYPES, STATE_LABEL } from './limits'
 import { formatDateLong, formatTime } from './settings'
-import { dayCounts, limitHits, matrixColumns, quantityText, rowsInColumn, rowsInRange, type OvCtx } from './overviewModel'
+import { dayCounts, hasDayTotals, limitHits, matrixColumns, quantityText, rowsInColumn, rowsInRange, type OvCtx } from './overviewModel'
 
 const W = 520
 const FONT = "'Segoe UI', Roboto, Arial, sans-serif"
@@ -48,7 +48,7 @@ export default function OvSummary({ ctx, onClose }: { ctx: OvCtx; onClose: () =>
         const abs = [...(ctx.absBySub.get(sub.id)?.keys() ?? [])].filter(d => d >= ctx.from && d <= ctx.to).length
         els.push(text(20, y, cut(`${sub.name}${sub.archived ? ' (архив)' : ''}`, 40), { weight: 600 }))
         y += 16
-        els.push(text(20, y, `События: ${rows.length} · дней с записями: ${days} · отмечено дней без приёма: ${abs}`, { size: 11, fill: MUTED }))
+        els.push(text(20, y, `${recordsText(rows)} · дней с записями: ${days} · отмечено дней без приёма: ${abs}`, { size: 11, fill: MUTED }))
         y += 15
         els.push(text(20, y, cut(`Известные количества: ${quantityText(rows)}`, 80), { size: 11, fill: MUTED }))
         y += 22
@@ -59,7 +59,7 @@ export default function OvSummary({ ctx, onClose }: { ctx: OvCtx; onClose: () =>
     if (showMatrix && subs.length > 0) {
       els.push(text(20, y, 'Матрица: вещество × время', { size: 14, weight: 700 }))
       y += 14
-      const { columns, weekly, hourly } = matrixColumns(ctx.from, ctx.to)
+      const { columns, weekly, hourly } = matrixColumns(ctx.from, ctx.to, hasDayTotals(ctx))
       const left = 120
       const cw = Math.max(2, Math.min(14, (W - left - 20) / columns.length))
       const ch = 14
@@ -89,7 +89,7 @@ export default function OvSummary({ ctx, onClose }: { ctx: OvCtx; onClose: () =>
       els.push(text(left, y, hourly ? '0 ч' : dayShort(ctx.from, true), { size: 10, fill: MUTED }))
       els.push(text(left + columns.length * cw, y, hourly ? '24 ч' : dayShort(ctx.to, true), { size: 10, fill: MUTED, anchor: 'end' }))
       y += 14
-      els.push(text(20, y, `${hourly ? 'Колонки — часы суток' : weekly ? 'Колонки — недели' : 'Колонки — дни'}, цвет — число событий. Пунктир — отмечено отсутствие приёма.`, { size: 10, fill: MUTED }))
+      els.push(text(20, y, `${hourly ? 'Колонки — часы суток' : weekly ? 'Колонки — недели' : 'Колонки — дни'}, цвет — число записей (итог за день — одна). Пунктир — отмечено отсутствие приёма.`, { size: 10, fill: MUTED }))
       y += 26
     }
 
@@ -181,7 +181,7 @@ export default function OvSummary({ ctx, onClose }: { ctx: OvCtx; onClose: () =>
         </div>
         <p className="muted small">
           Сводка собирается на этом устройстве и никуда не отправляется. Комментарии к записям в неё не входят.
-          Сейчас в периоде: {eventsWord([...ctx.subs].reduce((sum, sub) => sum + rowsInRange(ctx.rowsBySub.get(sub.id) ?? [], ctx.from, ctx.to).length, 0))}.
+          Сейчас в периоде: {recordsText(ctx.subs.flatMap(sub => rowsInRange(ctx.rowsBySub.get(sub.id) ?? [], ctx.from, ctx.to)))}.
         </p>
         <div className="summary-options">
           <label className="check-row"><input type="checkbox" checked={showTable} onChange={event => setShowTable(event.target.checked)} /> Список веществ и количества</label>

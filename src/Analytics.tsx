@@ -1,5 +1,4 @@
 /* eslint-disable react-refresh/only-export-components -- вспомогательные функции общей аналитики (Overview) используют те же расчёты */
-import { localUnitsFor } from './choices'
 import {
   Fragment,
   useEffect,
@@ -34,6 +33,7 @@ import {
   MASS_UNITS,
   type MassUnit,
 } from './units'
+import { isDayTotal } from './dayTotals'
 import LimitsDialog from './LimitsDialog'
 import PeriodPicker from './PeriodPicker'
 import { initialPeriod, previousRange, rangeLength, resolveRange, type PeriodState } from './periods'
@@ -55,6 +55,7 @@ export type AnalyticsEntry = {
   comment: string
   approximate: boolean
   unknown: boolean
+  kind?: 'day'
 }
 
 export type HistoryJump = { substanceId: string; from: string; to: string }
@@ -80,6 +81,8 @@ export type Row = {
   day: string
   wd: number
   block: number
+  /** Итог за день: входит в суммы и дни, но не имеет времени и числа приёмов. */
+  isDay: boolean
 }
 
 type SheetSel =
@@ -99,6 +102,7 @@ const BLOCK_LABELS = ['00–04', '04–08', '08–12', '12–16', '16–20', '20
 
 const EVENT_COLOR = 'rgb(100, 160, 130)'
 const QUANTITY_COLOR = 'rgb(110, 145, 190)'
+const DAY_COLOR = 'rgb(165, 130, 195)'
 
 function pad(value: number) {
   return String(value).padStart(2, '0')
@@ -142,8 +146,8 @@ function dayAxis(key: string) {
   return formatDateAxis(keyToDate(key))
 }
 
-function timeOf(row: Row) {
-  return formatTime(new Date(row.time))
+export function timeOf(row: Row) {
+  return row.isDay ? 'за весь день' : formatTime(new Date(row.time))
 }
 
 function rangeLabel(from: string, to: string) {
@@ -188,6 +192,19 @@ function signed(value: number, digits = 3) {
   return `${rounded > 0 ? '+' : '−'}${formatQuantity(Math.abs(rounded))}`
 }
 
+export function dayTotalsWord(n: number) {
+  return `${n} ${plural(n, 'итог', 'итога', 'итогов')} за день`
+}
+
+/** «3 события», «2 итога за день» или «3 события + 2 итога за день». */
+export function recordsText(rows: Row[]) {
+  const totals = rows.filter(row => row.isDay).length
+  const events = rows.length - totals
+  if (totals === 0) return eventsWord(events)
+  if (events === 0) return dayTotalsWord(totals)
+  return `${eventsWord(events)} + ${dayTotalsWord(totals)}`
+}
+
 export function toRow(entry: AnalyticsEntry): Row {
   const date = new Date(entry.takenAt)
   return {
@@ -196,6 +213,7 @@ export function toRow(entry: AnalyticsEntry): Row {
     day: dayKeyOf(date),
     wd: weekdayIndex(date),
     block: Math.floor(date.getHours() / 4),
+    isDay: isDayTotal(entry),
   }
 }
 
@@ -220,6 +238,7 @@ type UnitStat = {
 
 type Metrics = {
   events: number
+  dayTotals: number
   days: number
   perDay: number | null
   intervals: number[]
@@ -242,12 +261,16 @@ function percentile(sorted: number[], p: number): number | null {
 // Записи list должны быть отсортированы по времени.
 function computeMetrics(list: Row[]): Metrics {
   const dayKeys = new Set<string>()
+  const eventDays = new Set<string>()
+  const totalDayKeys: string[] = []
   const acc = new Map<string, { total: number; known: number; unknown: number; approx: number; dayTotals: Map<string, number> }>()
   let unknownCount = 0
   let approxCount = 0
 
   for (const row of list) {
     dayKeys.add(row.day)
+    if (row.isDay) totalDayKeys.push(row.day)
+    else eventDays.add(row.day)
     const entry = row.entry
     const group = groupKey(entry.unit)
     let unitAcc = acc.get(group)
@@ -271,9 +294,15 @@ function computeMetrics(list: Row[]): Metrics {
     }
   }
 
+  // Интервалы считаются только между приёмами с временем. Если между ними есть день с итогом,
+  // приёмы в нём были, но неизвестно когда, поэтому такой интервал пропускается.
+  const timed = list.filter(row => !row.isDay)
   const intervals: number[] = []
-  for (let i = 1; i < list.length; i += 1) {
-    const diff = list[i].time - list[i - 1].time
+  for (let i = 1; i < timed.length; i += 1) {
+    const prev = timed[i - 1]
+    const next = timed[i]
+    if (totalDayKeys.some(day => day >= prev.day && day <= next.day)) continue
+    const diff = next.time - prev.time
     if (diff >= 0) intervals.push(diff)
   }
   const sorted = [...intervals].sort((a, b) => a - b)
@@ -296,9 +325,10 @@ function computeMetrics(list: Row[]): Metrics {
   })
 
   return {
-    events: list.length,
+    events: timed.length,
+    dayTotals: totalDayKeys.length,
     days: dayKeys.size,
-    perDay: dayKeys.size > 0 ? list.length / dayKeys.size : null,
+    perDay: eventDays.size > 0 ? timed.length / eventDays.size : null,
     intervals,
     median: percentile(sorted, 0.5),
     q1: percentile(sorted, 0.25),
@@ -315,7 +345,8 @@ function buildBuckets(from: string, to: string, periodRows: Row[]): { buckets: B
   const totalDays = diffDays(from, to) + 1
   const weekly = totalDays > 120
   // Один день показывается по часам: один столбец на весь день ничего бы не показал.
-  if (totalDays === 1) {
+  // Итог за день нельзя разложить по часам, поэтому тогда показывается один столбец на весь день.
+  if (totalDays === 1 && !periodRows.some(row => row.isDay)) {
     const hourly: Bucket[] = Array.from({ length: 24 }, (_, hour) => ({
       key: `${from}|${from}|${hour}`, from, to: from, label: String(hour), weekly: false, hour, rows: [],
     }))
@@ -374,7 +405,7 @@ const INTERVAL_BINS = [
 // Столбчатый график (SVG)
 // ─────────────────────────────────────────────────────────────
 
-type Segment = { value: number; state: LimitState; approximate: boolean }
+type Segment = { value: number; state: LimitState; approximate: boolean; color?: string }
 
 type Bar = {
   key: string
@@ -384,6 +415,8 @@ type Bar = {
   hour?: number
   value: number
   has: boolean
+  /** Подпись над столбцом вместо числа. */
+  valueLabel?: string
   approximate?: boolean
   unknownMark?: boolean
   /** Цвет столбца по лимиту на день (для недельных столбцов — по лимиту на неделю). */
@@ -582,7 +615,7 @@ function BarChart({
                         width={barW}
                         height={Math.max(0.5, segHeight)}
                         rx={last ? Math.min(3, barW / 2) : 0}
-                        fill={segment.approximate ? `url(#${patternId(segState)})` : colorOf(segState)}
+                        fill={segment.color ?? (segment.approximate ? `url(#${patternId(segState)})` : colorOf(segState))}
                         stroke="rgba(17, 19, 26, 0.55)"
                         strokeWidth={0.5}
                       />
@@ -595,7 +628,7 @@ function BarChart({
               )}
               {bar.has && showValues && (
                 <text className="bar-value" x={cx} y={barTop - 3} textAnchor="middle">
-                  {formatQuantity(bar.value)}
+                  {bar.valueLabel ?? formatQuantity(bar.value)}
                 </text>
               )}
               {bar.unknownMark && (
@@ -674,10 +707,10 @@ function ActivityCalendar({
   todayKey: string
   marks: CalendarMarks
 }) {
-  const { counts, maxCount } = useMemo(() => {
+  const { counts, maxCount, totalDays } = useMemo(() => {
     const map = new Map<string, number>()
     rows.forEach(row => map.set(row.day, (map.get(row.day) ?? 0) + 1))
-    return { counts: map, maxCount: Math.max(0, ...map.values()) }
+    return { counts: map, maxCount: Math.max(0, ...map.values()), totalDays: new Set(rows.filter(row => row.isDay).map(row => row.day)) }
   }, [rows])
 
   const year = month.getFullYear()
@@ -687,14 +720,8 @@ function ActivityCalendar({
   const monthName = month.toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })
   const prefix = `${year}-${pad(monthIndex + 1)}-`
 
-  let monthEvents = 0
-  let monthDays = 0
-  counts.forEach((count, key) => {
-    if (key.startsWith(prefix)) {
-      monthEvents += count
-      monthDays += 1
-    }
-  })
+  const monthRows = rows.filter(row => row.day.startsWith(prefix))
+  const monthDays = new Set(monthRows.map(row => row.day)).size
 
   const today = keyToDate(todayKey)
   const firstKey = `${prefix}01`
@@ -715,8 +742,8 @@ function ActivityCalendar({
       </div>
       <div className="calendar-summary">
         <span className="muted small">
-          {monthEvents > 0
-            ? `${eventsWord(monthEvents)} в ${monthDays} ${plural(monthDays, 'день', 'дня', 'дней')}`
+          {monthRows.length > 0
+            ? `${recordsText(monthRows)} в ${monthDays} ${plural(monthDays, 'день', 'дня', 'дней')}`
             : 'В этом месяце записей нет'}
         </span>
         {!(year === today.getFullYear() && monthIndex === today.getMonth()) && (
@@ -741,7 +768,8 @@ function ActivityCalendar({
           const dayState = marks.dayState.get(key)
           const absent = marks.absenceDays.has(key)
           const conflict = absent && count > 0
-          const extra: string[] = []
+          const isTotal = totalDays.has(key)
+          const extra: string[] = isTotal ? ['Внесён итог за день'] : []
           if (conflict) extra.push('Есть записи и подтверждено отсутствие приёма')
           else if (absent) extra.push('Подтверждено отсутствие приёма')
           return (
@@ -763,7 +791,7 @@ function ActivityCalendar({
               aria-label={[`${day} ${monthName}, записей: ${count}`, ...extra].join('. ')}
             >
               <span>{day}</span>
-              {count > 0 && <small>{count}</small>}
+              {count > 0 && <small>{isTotal ? 'Σ' : count}</small>}
               {absent && count === 0 && <small aria-hidden="true">○</small>}
               {conflict && <small aria-hidden="true">!</small>}
               {marks.eventOver.has(key) && <i className="cal-event-over" aria-hidden="true" />}
@@ -777,6 +805,7 @@ function ActivityCalendar({
         {[1, 2, 3, 4].map(l => <span key={l} className={`legend-swatch level-${l}`} />)}
         <span>больше событий в день</span>
       </div>
+      {totalDays.size > 0 && <p className="muted tiny legend-note">Σ — за этот день внесён итог, число приёмов неизвестно.</p>}
       {marks.hasLimits && <LimitLegend calendar />}
       {absenceInMonth && (
         <p className="muted tiny legend-note">
@@ -784,7 +813,7 @@ function ActivityCalendar({
         </p>
       )}
       <p className="muted tiny legend-note">
-        Серые дни — записей нет.
+        Серые дни — записей нет. Это не означает, что приёма не было.
       </p>
     </div>
   )
@@ -979,7 +1008,8 @@ export function computeLimitInfo(rows: Row[], lim: SubstanceLimits): LimitInfo {
   if (lim.event) {
     for (const row of rows) {
       const amount = countedAmount(row.entry, lim.event)
-      if (amount !== null) info.eventState.set(row.entry.id, stateOfBase(amount, lim.event))
+      // Лимит на событие относится только к отдельным приёмам.
+      if (amount !== null && !row.isDay) info.eventState.set(row.entry.id, stateOfBase(amount, lim.event))
     }
   }
   if (lim.day) {
@@ -1154,7 +1184,7 @@ export default function Analytics({
     const { buckets, weekly, hourly } = buildBuckets(from, to, periodRows)
 
     const heat: number[][] = Array.from({ length: 7 }, () => Array(6).fill(0))
-    periodRows.forEach(row => { heat[row.wd][row.block] += 1 })
+    periodRows.forEach(row => { if (!row.isDay) heat[row.wd][row.block] += 1 })
 
     return { from, to, periodRows, current, previous, prevFrom, prevTo, totalDays, buckets, weekly, hourly, heat }
   }, [rows, period, todayKey])
@@ -1206,10 +1236,11 @@ export default function Analytics({
   const hasLimits = LIMIT_TYPES.some(type => lim[type])
   const eventBars: Bar[] = buckets.map(bucket => {
     const count = bucket.rows.length
+    const totalCount = bucket.rows.filter(row => row.isDay).length
     const lines = eventLimitLines(bucket.rows, limInfo, lim, bucket.weekly)
     // Столбец всегда разбит на отдельные события; цвет сегмента зависит от лимита на событие, если он задан.
     const segments: Segment[] | undefined = count > 0
-      ? bucket.rows.map(row => ({ value: 1, state: limInfo.eventState.get(row.entry.id) ?? 'normal', approximate: false }))
+      ? bucket.rows.map(row => ({ value: 1, state: limInfo.eventState.get(row.entry.id) ?? 'normal', approximate: false, color: row.isDay ? DAY_COLOR : undefined }))
       : undefined
     return {
       key: bucket.key,
@@ -1218,10 +1249,11 @@ export default function Analytics({
       hour: bucket.hour,
       value: count,
       has: count > 0,
+      valueLabel: totalCount === 0 ? undefined : totalCount === count ? 'Σ' : `${count - totalCount}+Σ`,
       segments,
       label: bucket.label,
       tooltip: [
-        count > 0 ? `${bucketTitle(bucket)}: ${eventsWord(count)}` : `${bucketTitle(bucket)}: записей в журнале нет`,
+        count > 0 ? `${bucketTitle(bucket)}: ${recordsText(bucket.rows)}` : `${bucketTitle(bucket)}: записей в журнале нет`,
         ...lines,
       ].join('\n'),
     }
@@ -1264,7 +1296,7 @@ export default function Analytics({
       if (known > 0) {
         tooltip = `${title}: ${approximate ? '≈ ' : ''}${formatQuantity(disp(chartUnit, total))} ${shownUnit}${unknown > 0 ? ` (и ${unknown} без количества)` : ''}`
       } else if (unknown > 0) {
-        tooltip = `${title}: есть событие с неизвестным количеством`
+        tooltip = `${title}: есть запись с неизвестным количеством`
       }
 
       let state: LimitState | undefined
@@ -1391,13 +1423,13 @@ export default function Analytics({
         : sheetMultiDay ? rangeLabel(sheet.from, sheet.to) : dayLong(sheet.from)
       sheetAbsences = activeAbsences.filter(item => item.date >= sheet.from && item.date <= sheet.to)
       sheetLimitLines = periodLimitLines(sheet.from, sheet.to, limInfo, lim)
-      sheetSubtitle = sheetRows.length > 0 ? eventsWord(sheetRows.length) : 'Нет записей'
+      sheetSubtitle = sheetRows.length > 0 ? recordsText(sheetRows) : 'Нет записей'
       sheetEmpty = sheetHour !== undefined
-        ? 'В этот час записей нет.'
-        : 'За этот период записей нет.'
+        ? 'В этот час в журнале нет записей. Это не означает, что приёма не было.'
+        : 'За этот период в журнале нет записей. Это не означает, что приёма не было.'
       sheetJump = { substanceId: activeId, from: sheet.from, to: sheet.to }
     } else {
-      sheetRows = view.periodRows.filter(row => row.wd === sheet.wd && row.block === sheet.block)
+      sheetRows = view.periodRows.filter(row => !row.isDay && row.wd === sheet.wd && row.block === sheet.block)
       sheetMultiDay = true
       sheetTitle = `${WEEKDAYS_LONG[sheet.wd]}, ${BLOCK_LABELS[sheet.block]} ч`
       sheetSubtitle = `${eventsWord(sheetRows.length)} за выбранный период`
@@ -1427,6 +1459,14 @@ export default function Analytics({
       before: String(previous.events),
       delta: signed(current.events - previous.events),
     })
+    if (current.dayTotals > 0 || previous.dayTotals > 0) {
+      compareRows.push({
+        label: 'Итогов за день',
+        now: String(current.dayTotals),
+        before: String(previous.dayTotals),
+        delta: signed(current.dayTotals - previous.dayTotals),
+      })
+    }
     compareRows.push({
       label: 'Дней с записями',
       now: String(current.days),
@@ -1435,7 +1475,7 @@ export default function Analytics({
     })
     if (current.perDay !== null && previous.perDay !== null) {
       compareRows.push({
-        label: 'Событий в день с записями',
+        label: 'Событий в день с приёмами',
         now: formatQuantity(Math.round(current.perDay * 10) / 10),
         before: formatQuantity(Math.round(previous.perDay * 10) / 10),
         delta: signed(current.perDay - previous.perDay, 1),
@@ -1514,13 +1554,14 @@ export default function Analytics({
       <section className="panel analytics-card">
         <div className="section-heading">
           <h2>{substance.name}</h2>
-          <span className="tag">{eventsWord(current.events)}</span>
+          <span className="tag">{recordsText(view.periodRows)}</span>
         </div>
 
         <div className="stats-grid-4">
           <div className="stat">
             <span>События</span>
             <strong>{current.events}</strong>
+            {current.dayTotals > 0 && <small>и {dayTotalsWord(current.dayTotals)}</small>}
             {previous && <small>прошлый период: {previous.events}</small>}
           </div>
           <div className="stat">
@@ -1529,9 +1570,9 @@ export default function Analytics({
             <small>из {totalDays} в периоде</small>
           </div>
           <div className="stat">
-            <span>Событий в день с записями</span>
+            <span>Событий в день с приёмами</span>
             <strong>{current.perDay === null ? '—' : formatQuantity(Math.round(current.perDay * 10) / 10)}</strong>
-            <small>среднее по дням с записями</small>
+            <small>по дням, где приёмы внесены отдельно</small>
           </div>
           <div className="stat">
             <span>Медианный интервал</span>
@@ -1539,14 +1580,14 @@ export default function Analytics({
             <small>
               {current.q1 !== null && current.q3 !== null
                 ? `типично ${formatDuration(current.q1)} – ${formatDuration(current.q3)}`
-                : 'нужно минимум две записи'}
+                : 'нужно минимум два приёма'}
             </small>
           </div>
         </div>
 
-        {current.events === 0 && (
+        {view.periodRows.length === 0 && (
           <p className="muted small analytics-empty-note">
-            В выбранном периоде записей по этому веществу нет. Попробуй другой период.
+            В выбранном периоде в журнале нет записей по этому веществу. Это не означает, что приёма не было.
             Попробуй другой период.
           </p>
         )}
@@ -1555,7 +1596,8 @@ export default function Analytics({
           <div className="chart-block">
             <h4>Количества за период</h4>
             <p className="muted small">
-              Мкг, мг и г суммируются вместе, остальные единицы — каждая отдельно. Записи не меняются.
+              Мкг, мг и г суммируются вместе. Остальные единицы (мл, таблетки, капсулы, свои единицы) считаются каждая отдельно.
+              Записи остаются в тех единицах, в которых были внесены.
             </p>
             {unitList.some(unit => unit.unit === MASS_GROUP) && (
               <div className="chip-row chip-row-compact" role="group" aria-label="Единица показа массы">
@@ -1614,11 +1656,11 @@ export default function Analytics({
 
       <section className="panel analytics-card">
         <div className="chart-block chart-block-first">
-          <h4>События по {unitWord}</h4>
+          <h4>{current.dayTotals > 0 ? 'События и итоги' : 'События'} по {unitWord}</h4>
           <p className="muted small">
             {hourly
-              ? 'События по часам суток. Нажми на столбец, чтобы открыть записи.'
-              : 'Число событий. Нажми на столбец, чтобы открыть записи.'}
+              ? 'Число событий, внесённых в журнал, по часам суток. Нажми на столбец — откроются записи этого часа.'
+              : 'Число событий, внесённых в журнал. Нажми на столбец — откроются записи.'}
           </p>
           <BarChart
             bars={eventBars}
@@ -1631,7 +1673,10 @@ export default function Analytics({
             ariaLabel={`События по ${unitWord}. Стрелки влево и вправо переключают столбцы`}
             hint="Наведи или нажми на столбец, чтобы увидеть значение"
           />
-          <p className="chart-note">Пустое место — записей нет.</p>
+          {current.dayTotals > 0 && (
+            <p className="chart-note"><i className="ov-dot" style={{ background: DAY_COLOR }} />Фиолетовый, «Σ» — итог за день: приёмы были, но их число и время не указаны.</p>
+          )}
+          <p className="chart-note">Пустое место — в журнале нет записей. Это не показатель отсутствия приёма.</p>
           {lim.event && (
             <>
               <LimitLegend />
@@ -1688,7 +1733,7 @@ export default function Analytics({
                   <p className="chart-note">
                     {hourly
                       ? 'Цветная часть столбца — события, достигшие лимита на событие или превысившие его. Лимиты на день и неделю относятся ко всему дню и показаны строками ниже. '
-                      : 'Цвет столбца — лимит на день (в недельном виде — на неделю). Цвет на оси — лимит на неделю. Цветная часть столбца — события на уровне лимита на событие или выше. '}
+                      : 'Цвет столбца — лимит на день (в недельном виде — на неделю), цветная часть оси — лимит на неделю, цветная часть столбца — события, достигшие лимита на событие или превысившие его. '}
                     Записи с неизвестным количеством и записи в несовместимых единицах в расчёте лимитов не учитываются.
                   </p>
                   {hourlyLimitLines.map(line => <p className="chart-note" key={line}>{line}</p>)}
@@ -1717,7 +1762,7 @@ export default function Analytics({
         {!hourly && (
           <Fold title="Время приёмов" hint="Когда в течение недели чаще появлялись записи за выбранный период. Нажми на ячейку, чтобы увидеть события.">
             {current.events === 0 ? (
-              <p className="muted small">Нет записей в выбранном периоде.</p>
+              <p className="muted small">Нет приёмов с указанным временем в выбранном периоде.</p>
             ) : (
               <div className="heat-grid">
                 <div />
@@ -1762,7 +1807,7 @@ export default function Analytics({
 
         <Fold title="Интервалы между событиями" hint="Сколько проходило времени между соседними записями. Интервал может включать события, которых нет в журнале.">
           {current.intervals.length === 0 ? (
-            <p className="muted small">Нужно как минимум две записи в выбранном периоде.</p>
+            <p className="muted small">Нужно как минимум два приёма с временем, между которыми нет дней с итогом.</p>
           ) : (
             <div className="hist">
               {bins.map(bin => (
@@ -1801,7 +1846,7 @@ export default function Analytics({
               </tbody>
             </table>
             <p className="chart-note">
-              Сравнение показывает только внесённые записи: если период велся неполно, результат искажается.
+              Сравнение отражает только то, что внесено в журнал. Оно зависит от того, насколько полно записи велись в оба периода.
             </p>
           </Fold>
         )}
@@ -1831,7 +1876,7 @@ export default function Analytics({
         <LimitsDialog
           substanceName={substance.name}
           current={lim}
-          unitChoices={[...localUnitsFor(activeId), ...unitChoices.filter(item => !localUnitsFor(activeId).includes(item))]}
+          unitChoices={unitChoices}
           defaultUnit={rows.length > 0 ? rows[rows.length - 1].entry.unit : unitChoices[0] ?? 'мг'}
           onSave={next => {
             onSetLimits(activeId, next)

@@ -25,6 +25,8 @@ export type BEntry = {
   comment: string
   approximate: boolean
   unknown: boolean
+  kind?: 'day'
+  date?: string
 }
 
 export type StoredShape = {
@@ -33,7 +35,7 @@ export type StoredShape = {
   customRoutes: string[]
   customForms: string[]
   customUnits: string[]
-  lastChoices: Record<string, { route: string; form: string }>
+  lastChoices: Record<string, { route: string; form: string; mode?: 'day' }>
   lastUnitChoices: Record<string, string>
   deletedCustomRoutes: string[]
   deletedCustomForms: string[]
@@ -44,7 +46,8 @@ export type StoredShape = {
 
 const BACKUP_APP = 'UseLog'
 // 2: добавлены подтверждения отсутствия приёма и лимиты. Копии версии 1 читаются без изменений.
-const BACKUP_FORMAT_VERSION = 2
+// 3: добавлены итоги за день (kind: 'day'). Прежние версии приняли бы их за приёмы, поэтому они такую копию не загружают.
+const BACKUP_FORMAT_VERSION = 3
 
 // ───────────────────────── Выгрузка ─────────────────────────
 
@@ -140,7 +143,7 @@ export function buildReadableText(data: StoredShape): string {
       }
 
       const details = [quantity, entry.route, entry.form].filter(Boolean).join(' · ')
-      lines.push(`${formatTime(date)}  ${name}${archived} — ${details}`)
+      lines.push(`${entry.kind === 'day' ? 'За весь день' : formatTime(date)}  ${name}${archived} — ${details}`)
       if (entry.comment) lines.push(`       Комментарий: ${entry.comment.replace(/\s*\n\s*/g, ' ')}`)
     }
   }

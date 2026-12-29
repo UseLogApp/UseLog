@@ -11,19 +11,6 @@ import BackupReminder from './BackupReminder'
 import Overview from './Overview'
 import SettingsScreen from './SettingsScreen'
 import { remindersConfigured } from './reminders'
-import { showCheck } from './checkmark'
-import CheckmarkOverlay from './CheckmarkOverlay'
-import {
-  commonForms,
-  commonRoutes,
-  commonUnits,
-  formChoicesFor,
-  localFormsFor,
-  localRoutesFor,
-  localUnitsFor,
-  routeChoicesFor,
-  unitChoicesFor,
-} from './choices'
 import WinkSmile from './WinkSmile'
 import FirstRunNotice from './FirstRunNotice'
 import { formatDateLong, formatDateTime, formatTime, useSettings } from './settings'
@@ -38,6 +25,10 @@ import {
   type Raw,
   type StoredShape,
 } from './backup'
+import { addAmounts, dayClashes, dayTotalTakenAt, isDayTotal, type EntryKind } from './dayTotals'
+import { compatible } from './units'
+import { isValidDayKey } from './absences'
+import DayClashDialog from './DayClashDialog'
 
 type Substance = {
   id: string
@@ -59,6 +50,10 @@ type Entry = {
   comment: string
   approximate: boolean
   unknown: boolean
+  /** 'day' — общее количество за день; без поля — отдельный приём. */
+  kind?: EntryKind
+  /** Календарный день итога (YYYY-MM-DD). */
+  date?: string
 }
 
 type Tab = 'record' | 'history' | 'analytics' | 'substances'
@@ -84,24 +79,62 @@ const initialSubstances: Substance[] = builtinSubstanceDefinitions.map(item => (
   archived: false,
 }))
 
+type ChoiceOption = {
+  icon: string
+  label: string
+}
+
 type LastChoice = {
   route: string
   form: string
+  /** Каким способом это вещество записывали в прошлый раз. */
+  mode?: EntryKind
 }
 
 type UnitCatalogItem = {
+  recommendedUnits: string[]
   defaultUnit: string
 }
 
 type SubstanceCatalogItem = {
+  routes: string[]
+  forms: string[]
   defaultRoute: string
   defaultForm: string
 }
 
-// У каждого вещества задано по одному значению по умолчанию для каждого поля.
-// Общие и локальные варианты выбора описаны в choices.ts и доступны в интерфейсе как альтернативы.
+const routeOptions: ChoiceOption[] = [
+  { icon: '💊', label: 'Перорально' },
+  { icon: '👃', label: 'Интраназально' },
+  { icon: '🚬', label: 'Курение' },
+  { icon: '💉', label: 'Инъекционно' },
+  { icon: '🌫️', label: 'Вдыхание паров / газов' },
+  { icon: '👅', label: 'Через слизистые' },
+  { icon: '🩹', label: 'Трансдермально' },
+  { icon: '➕', label: 'Другой способ' },
+]
+
+const unitOptions = ['мг', 'мкг', 'г', 'мл', 'таблетки', 'капсулы']
+
+const formOptions: ChoiceOption[] = [
+  { icon: '💊', label: 'Таблетка' },
+  { icon: '💊', label: 'Капсула' },
+  { icon: '🧂', label: 'Порошок / кристаллы' },
+  { icon: '🌿', label: 'Растительное сырьё' },
+  { icon: '💧', label: 'Жидкость / раствор' },
+  { icon: '🟤', label: 'Смола / экстракт / концентрат' },
+  { icon: '🍬', label: 'Съедобный продукт' },
+  { icon: '🃏', label: 'Марка' },
+  { icon: '🌫️', label: 'Газ' },
+  { icon: '🧩', label: 'Другая форма' },
+]
+
+// В таблице намеренно задано по одному базовому значению для каждого поля.
+// Остальные варианты остаются доступны в интерфейсе как альтернативы.
 const substanceCatalog: Record<string, SubstanceCatalogItem> = Object.fromEntries(
   builtinSubstanceDefinitions.map(item => [item.id, {
+    routes: [item.route],
+    forms: [item.form],
     defaultRoute: item.route,
     defaultForm: item.form,
   }]),
@@ -109,6 +142,7 @@ const substanceCatalog: Record<string, SubstanceCatalogItem> = Object.fromEntrie
 
 const unitCatalog: Record<string, UnitCatalogItem> = Object.fromEntries(
   builtinSubstanceDefinitions.map(item => [item.id, {
+    recommendedUnits: [item.recordUnit],
     defaultUnit: item.defaultUnit,
   }]),
 )
@@ -288,15 +322,21 @@ function loadStoredData(source?: Raw): {
 
       const isValidDate = (value: unknown): value is string =>
         typeof value === 'string' && !Number.isNaN(new Date(value).getTime())
-      const takenAt = isValidDate(entry.takenAt)
+      const storedTakenAt = isValidDate(entry.takenAt)
         ? entry.takenAt
         : isValidDate(entry.createdAt) ? entry.createdAt : new Date(0).toISOString()
+      // Итог за день привязан к календарной дате и не переезжает при смене часового пояса.
+      const kind: EntryKind | undefined = entry.kind === 'day' ? 'day' : undefined
+      const date = kind ? (isValidDayKey(entry.date) ? entry.date : dayKeyOfDate(new Date(storedTakenAt))) : undefined
+      const takenAt = date ? dayTotalTakenAt(date) : storedTakenAt
       const amount = typeof entry.amount === 'number' && Number.isFinite(entry.amount)
         ? entry.amount
         : null
 
       return {
         ...entry,
+        kind,
+        date,
         id: typeof entry.id === 'string' && entry.id ? entry.id : makeId(),
         substanceId,
         substanceName: builtin?.name ?? (typeof entry.substanceName === 'string' ? entry.substanceName : ''),
@@ -327,9 +367,8 @@ function loadStoredData(source?: Raw): {
       ? parsed.customRoutes.filter((value: unknown): value is string => typeof value === 'string')
       : []
     const legacyRoutes = entries
-      .map(entry => ({ id: entry.substanceId, value: typeof entry.route === 'string' ? entry.route.trim() : '' }))
-      .filter(({ id, value }) => value && ![...commonRoutes, ...localRoutesFor(id)].some(option => option.label === value))
-      .map(({ value }) => value)
+      .map(entry => typeof entry.route === 'string' ? entry.route.trim() : '')
+      .filter(value => value && !routeOptions.some(option => option.label === value))
     const customRoutes = [...new Set([...savedRoutes, ...legacyRoutes])]
       .filter(value => !deletedCustomRoutes.includes(value))
 
@@ -337,9 +376,8 @@ function loadStoredData(source?: Raw): {
       ? parsed.customForms.filter((value: unknown): value is string => typeof value === 'string' && Boolean(value.trim()))
       : []
     const legacyForms = entries
-      .map(entry => ({ id: entry.substanceId, value: typeof entry.form === 'string' ? entry.form.trim() : '' }))
-      .filter(({ id, value }) => value && ![...commonForms, ...localFormsFor(id)].some(option => option.label === value))
-      .map(({ value }) => value)
+      .map(entry => typeof entry.form === 'string' ? entry.form.trim() : '')
+      .filter(value => value && !formOptions.some(option => option.label === value))
     const customForms = [...new Set([...savedForms, ...legacyForms])]
       .filter(value => !deletedCustomForms.includes(value))
 
@@ -347,9 +385,8 @@ function loadStoredData(source?: Raw): {
       ? parsed.customUnits.filter((value: unknown): value is string => typeof value === 'string' && Boolean(value.trim()))
       : []
     const legacyUnits = entries
-      .map(entry => ({ id: entry.substanceId, value: typeof entry.unit === 'string' ? entry.unit.trim() : '' }))
-      .filter(({ id, value }) => value && !commonUnits.includes(value) && !localUnitsFor(id).includes(value))
-      .map(({ value }) => value)
+      .map(entry => typeof entry.unit === 'string' ? entry.unit.trim() : '')
+      .filter(value => value && !unitOptions.includes(value))
     const customUnits = [...new Set([...savedCustomUnits, ...legacyUnits])]
       .filter(value => !deletedCustomUnits.includes(value))
 
@@ -374,6 +411,7 @@ function loadStoredData(source?: Raw): {
           lastChoices[canonicalId] = {
             route: deletedCustomRoutes.includes(route) ? (substanceCatalog[canonicalId]?.defaultRoute ?? '') : route,
             form: deletedCustomForms.includes(form) ? (substanceCatalog[canonicalId]?.defaultForm ?? '') : form,
+            ...(value.mode === 'day' ? { mode: 'day' as const } : {}),
           }
         }
       }
@@ -533,6 +571,15 @@ function App() {
     preview: string
     commit: (removeAbsenceIds: string[]) => void
   } | null>(null)
+  const [dayClash, setDayClash] = useState<{
+    title: string
+    message: string
+    records: string[]
+    actions: Array<{ label: string; run: () => void }>
+  } | null>(null)
+  // Способ записи в форме. modeTouched — пользователь выбрал его сам, и вещество его не переключает.
+  const [dayMode, setDayMode] = useState(false)
+  const [modeTouched, setModeTouched] = useState(false)
 
   const [tab, setTab] = useState<Tab>('record')
   const [backupStatus, setBackupStatus] = useState('')
@@ -596,18 +643,22 @@ function App() {
   const editingOriginalEntry = editingEntryId
     ? entries.find(entry => entry.id === editingEntryId)
     : undefined
-  // Сначала показываем характерные для вещества варианты (по умолчанию, затем локальные),
-  // потом остальные общие. Ничего не скрываем: общие варианты доступны для любого вещества.
   const availableUnits = [
-    ...unitChoicesFor(substanceId, selectedUnitCatalog?.defaultUnit),
-    ...customUnits.filter(option => !commonUnits.includes(option) && !localUnitsFor(substanceId).includes(option) && !deletedCustomUnits.includes(option)),
+    ...(selectedUnitCatalog?.recommendedUnits ?? unitOptions),
+    ...unitOptions.filter(option => !(selectedUnitCatalog?.recommendedUnits ?? unitOptions).includes(option)),
+    ...customUnits.filter(option => !unitOptions.includes(option) && !deletedCustomUnits.includes(option)),
   ]
   // Единица из редактируемой записи всегда остаётся доступной, даже если её убрали из списка.
   if (unit && !availableUnits.includes(unit)) {
     availableUnits.unshift(unit)
   }
-  const availableRouteOptions = routeChoicesFor(substanceId, selectedCatalog?.defaultRoute)
-  const availableFormOptions = formChoicesFor(substanceId, selectedCatalog?.defaultForm)
+  // Сначала показываем характерные для вещества варианты, но не скрываем остальные.
+  const availableRouteOptions = selectedCatalog
+    ? [...routeOptions.filter(option => selectedCatalog.routes.includes(option.label)), ...routeOptions.filter(option => !selectedCatalog.routes.includes(option.label))]
+    : routeOptions
+  const availableFormOptions = selectedCatalog
+    ? [...formOptions.filter(option => selectedCatalog.forms.includes(option.label)), ...formOptions.filter(option => !selectedCatalog.forms.includes(option.label))]
+    : formOptions
 
   useEffect(() => {
     try {
@@ -654,6 +705,7 @@ function App() {
           entry.unit,
           entry.unknown ? 'неизвестно' : '',
           entry.approximate ? 'примерно приблизительно' : '',
+          isDayTotal(entry) ? 'за день итог' : '',
         ].join(' ').toLocaleLowerCase('ru-RU')
 
         if (!searchableText.includes(query)) return false
@@ -724,6 +776,7 @@ function App() {
     setFormExpanded(false)
     setShowCustomRouteInput(false)
     setShowCustomFormInput(false)
+    if (!modeTouched) setDayMode(suggestion.mode === 'day')
   }
 
   function chooseSubstance(nextId: string) {
@@ -808,6 +861,8 @@ function App() {
 
   function resetForm() {
     setEditingEntryId(null)
+    setDayMode(false)
+    setModeTouched(false)
     setSubstanceId('')
     setSubstanceSearch('')
     setSubstanceDropdownOpen(false)
@@ -846,7 +901,7 @@ function App() {
         item.id !== id &&
         normalizeSubstanceTerm(item.name) === normalizeSubstanceTerm(cleanName),
     ) || findBuiltinMatchesByNameOrAlias(cleanName).length > 0) {
-      void showAlert('Такое название уже занято (в том числе синонимом базового вещества).')
+      void showAlert('Такое название уже используется (в том числе как название или синоним базового вещества).')
       return
     }
 
@@ -858,7 +913,6 @@ function App() {
     ))
     // Текст в поле формы должен соответствовать выбранному веществу.
     if (substanceId === id) setSubstanceSearch(cleanName)
-    showCheck()
   }
 
   async function archiveSubstance(id: string) {
@@ -883,14 +937,12 @@ function App() {
     if (historySubstanceFilter === id) {
       setHistorySubstanceFilter('all')
     }
-    showCheck()
   }
 
   function restoreSubstance(id: string) {
     setSubstances(previous => previous.map(item =>
       item.id === id ? { ...item, archived: false } : item,
     ))
-    showCheck()
   }
 
   async function clearSubstanceHistory(id: string) {
@@ -913,7 +965,6 @@ function App() {
       resetForm()
       setTab('history')
     }
-    showCheck()
   }
 
   async function deleteCustomSubstance(id: string) {
@@ -955,7 +1006,6 @@ function App() {
     if (historySubstanceFilter === id) {
       setHistorySubstanceFilter('all')
     }
-    showCheck()
   }
 
   async function deleteCustomRoute(value: string) {
@@ -965,7 +1015,6 @@ function App() {
     if (!(await showConfirm(`Удалить пользовательский способ «${value}»?${details} Он больше не будет доступен для новых записей.`))) return
 
     setCustomRoutes(previous => previous.filter(item => item !== value))
-    showCheck()
     setDeletedCustomRoutes(previous => [...new Set([...previous, value])])
     setLastChoices(previous => Object.fromEntries(Object.entries(previous).map(([id, choice]) => [id, {
       ...choice,
@@ -981,7 +1030,6 @@ function App() {
     if (!(await showConfirm(`Удалить пользовательскую форму «${value}»?${details} Она больше не будет доступна для новых записей.`))) return
 
     setCustomForms(previous => previous.filter(item => item !== value))
-    showCheck()
     setDeletedCustomForms(previous => [...new Set([...previous, value])])
     setLastChoices(previous => Object.fromEntries(Object.entries(previous).map(([id, choice]) => [id, {
       ...choice,
@@ -991,13 +1039,12 @@ function App() {
   }
 
   async function deleteCustomUnit(value: string) {
-    if (!customUnits.includes(value) || commonUnits.includes(value)) return
+    if (!customUnits.includes(value) || unitOptions.includes(value)) return
     const count = entries.filter(entry => entry.unit === value).length
     const details = count ? ` В ${count} ${count === 1 ? 'записи' : 'записях'} исходная единица останется без изменений.` : ''
     if (!(await showConfirm(`Удалить пользовательскую единицу «${value}»?${details} Она больше не будет доступна для новых записей.`))) return
 
     setCustomUnits(previous => previous.filter(item => item !== value))
-    showCheck()
     setDeletedCustomUnits(previous => [...new Set([...previous, value])])
     setLastUnitChoices(previous => Object.fromEntries(Object.entries(previous).map(([id, choice]) => [id, choice === value ? '' : choice])))
     if (!(editingOriginalEntry?.unit === value)) setUnit(current => current === value ? (unitCatalog[substanceId]?.defaultUnit ?? 'мг') : current)
@@ -1005,6 +1052,8 @@ function App() {
 
   function startEditing(entry: Entry) {
     setEditingEntryId(entry.id)
+    setDayMode(isDayTotal(entry))
+    setModeTouched(true)
     setSubstanceId(entry.substanceId)
     setSubstanceSearch(substances.find(item => item.id === entry.substanceId)?.name ?? entry.substanceName)
     setSubstanceDropdownOpen(false)
@@ -1074,12 +1123,17 @@ function App() {
     }
 
     if (!takenAt || Number.isNaN(new Date(takenAt).getTime())) {
-      void showAlert('Укажи корректную дату и время.')
+      void showAlert(dayMode ? 'Укажи корректную дату.' : 'Укажи корректную дату и время.')
       return
     }
 
     const entryDay = dayKeyOfDate(new Date(takenAt))
-    const commit = (removeAbsenceIds: string[]) => {
+    const savedTakenAt = dayMode ? dayTotalTakenAt(entryDay) : new Date(takenAt).toISOString()
+    const kindFields: { kind?: EntryKind; date?: string } = dayMode ? { kind: 'day', date: entryDay } : { kind: undefined, date: undefined }
+    const commit = (removeAbsenceIds: string[], removeEntryIds: string[] = []) => {
+    if (removeEntryIds.length > 0) {
+      setEntries(previous => previous.filter(entry => !removeEntryIds.includes(entry.id)))
+    }
     if (removeAbsenceIds.length > 0) {
       setAbsences(previous => previous.filter(item => !removeAbsenceIds.includes(item.id)))
     }
@@ -1088,6 +1142,7 @@ function App() {
       [targetId]: {
         route: deletedCustomRoutes.includes(route.trim()) ? (substanceCatalog[targetId]?.defaultRoute ?? '') : route.trim(),
         form: deletedCustomForms.includes(form.trim()) ? (substanceCatalog[targetId]?.defaultForm ?? '') : form.trim(),
+        ...(dayMode ? { mode: 'day' as const } : {}),
       },
     }))
     if (!deletedCustomUnits.includes(unit)) {
@@ -1103,7 +1158,8 @@ function App() {
               substanceName: substance.name,
               amount: unknown ? null : Number(amount),
               unit,
-              takenAt: new Date(takenAt).toISOString(),
+              takenAt: savedTakenAt,
+              ...kindFields,
               route: route.trim(),
               form: form.trim(),
               comment: comment.trim(),
@@ -1119,7 +1175,8 @@ function App() {
         substanceName: substance.name,
         amount: unknown ? null : Number(amount),
         unit,
-        takenAt: new Date(takenAt).toISOString(),
+        takenAt: savedTakenAt,
+        ...kindFields,
         createdAt: new Date().toISOString(),
         route: route.trim(),
         form: form.trim(),
@@ -1133,28 +1190,86 @@ function App() {
 
     resetForm()
     setTab('history')
-    showCheck()
     }
+
+    const amountText = unknown ? 'количество неизвестно' : `${approximate ? '≈ ' : ''}${amount.trim().replace('.', ',')} ${unit}`
+    const timeText = dayMode ? 'за весь день' : formatTime(new Date(takenAt))
 
     // Запись на дату, для которой подтверждено отсутствие приёма этого вещества: противоречие, решает пользователь.
     const clashing = absences.filter(item => item.substanceId === targetId && item.date === entryDay)
-    if (clashing.length > 0) {
-      setEntryConflict({
-        ids: clashing.map(item => item.id),
-        substanceName: substance.name,
-        dayLabel: formatDateLong(new Date(takenAt)),
-        preview: `${formatTime(new Date(takenAt))} · ${substance.name} · ${unknown ? 'количество неизвестно' : `${approximate ? '≈ ' : ''}${amount.trim().replace('.', ',')} ${unit}`}`,
-        commit,
-      })
+    const proceed = (removeEntryIds: string[]) => {
+      if (clashing.length > 0) {
+        setEntryConflict({
+          ids: clashing.map(item => item.id),
+          substanceName: substance.name,
+          dayLabel: formatDateLong(new Date(takenAt)),
+          preview: `${timeText} · ${substance.name} · ${amountText}`,
+          commit: removeAbsenceIds => commit(removeAbsenceIds, removeEntryIds),
+        })
+        return
+      }
+      commit([], removeEntryIds)
+    }
+
+    // Итог за день и другие записи того же вещества за этот день несовместимы.
+    const others = dayClashes(entries, { id: editingEntryId ?? undefined, substanceId: targetId, day: entryDay, isDay: dayMode })
+    if (others.length === 0) {
+      proceed([])
       return
     }
-    commit([])
+
+    const otherIds = others.map(item => item.id)
+    const actions: Array<{ label: string; run: () => void }> = []
+    const total = others.length === 1 && isDayTotal(others[0]) ? others[0] : undefined
+
+    // Новый приём можно включить в уже внесённый итог, если оба количества известны и единицы совместимы.
+    if (!dayMode && total && !unknown && !total.unknown && total.amount !== null) {
+      const sum = addAmounts(total.amount, total.unit, Number(amount), unit)
+      if (sum !== null) {
+        actions.push({
+          label: `Прибавить к итогу: станет ${formatQuantity(sum)} ${total.unit}`,
+          run: () => {
+            const note = comment.trim()
+            setEntries(previous => previous
+              .filter(item => item.id !== editingEntryId)
+              .map(item => item.id === total.id
+                ? {
+                    ...item,
+                    amount: sum,
+                    approximate: item.approximate || approximate,
+                    comment: note ? [item.comment, note].filter(Boolean).join('\n') : item.comment,
+                  }
+                : item))
+            resetForm()
+            setTab('history')
+          },
+        })
+      }
+    }
+
+    actions.push({
+      label: dayMode
+        ? (others.length === 1 ? 'Заменить эту запись итогом за день' : 'Заменить эти записи итогом за день')
+        : 'Заменить итог этим приёмом',
+      run: () => proceed(otherIds),
+    })
+
+    setDayClash({
+      title: dayMode ? 'За этот день уже есть записи' : 'За этот день уже внесён итог',
+      message: dayMode
+        ? `«${substance.name}», ${formatDateLong(new Date(takenAt))} — итог за день включает всё количество, поэтому других записей этого вещества на этот день быть не может. Заменённые записи удалятся вместе со своим временем и комментариями.`
+        : `«${substance.name}», ${formatDateLong(new Date(takenAt))} — рядом с итогом за день отдельный приём хранить нельзя: количество посчиталось бы дважды.`,
+      records: others.map(item => [
+        isDayTotal(item) ? 'за весь день' : formatTime(new Date(item.takenAt)),
+        item.unknown || item.amount === null ? 'количество неизвестно' : `${item.approximate ? '≈ ' : ''}${formatQuantity(item.amount)} ${item.unit}`,
+      ].join(' · ')),
+      actions,
+    })
   }
 
   async function deleteEntry(id: string) {
     if (await showConfirm('Удалить эту запись?')) {
       setEntries(previous => previous.filter(item => item.id !== id))
-      showCheck()
     }
   }
 
@@ -1197,9 +1312,8 @@ function App() {
 
     if (how === 'copy') {
       const ok = await copyText(content)
-      if (ok) showCheck()
       setBackupStatus(ok
-        ? 'Скопировано. Вставь текст в заметки или другое надёжное место.'
+        ? 'Скопировано. Вставь текст в заметки или в любое место, где он сохранится.'
         : 'Не удалось скопировать. Попробуй «Сохранить файл».')
       return
     }
@@ -1209,9 +1323,8 @@ function App() {
       : `uselog-journal-${fileStamp()}.txt`
     const result = await deliverFile(name, kind === 'json' ? 'application/json' : 'text/plain', content)
 
-    if (result === 'shared' || result === 'downloaded') showCheck()
     if (result === 'shared') setBackupStatus('Готово. Выбери, куда сохранить файл.')
-    else if (result === 'downloaded') setBackupStatus('Файл отправлен на скачивание. Если не появился, нажми «Скопировать».')
+    else if (result === 'downloaded') setBackupStatus('Файл отправлен на скачивание. Если он не появился, нажми «Скопировать» и сохрани текст вручную.')
     else if (result === 'cancelled') setBackupStatus('Сохранение отменено.')
     else setBackupStatus('Не удалось создать файл. Попробуй «Скопировать».')
   }
@@ -1224,8 +1337,22 @@ function App() {
     }
 
     const result = mergeBackup(currentStored(), parsed.data)
+    // Записи из копии, несовместимые с итогами за день (или наоборот), не добавляются: текущий журнал важнее.
+    const currentIds = new Set(entries.map(entry => entry.id))
+    const accepted: Entry[] = [...entries]
+    const rejected = new Set<string>()
+    for (const entry of loadStoredData(result.merged).entries) {
+      if (currentIds.has(entry.id)) continue
+      const clash = dayClashes(accepted, { substanceId: entry.substanceId, day: dayKeyOfDate(new Date(entry.takenAt)), isDay: isDayTotal(entry) })
+      if (clash.length > 0) rejected.add(entry.id)
+      else accepted.push(entry)
+    }
+    result.addedEntries -= rejected.size
+    const rejectedNote = rejected.size > 0
+      ? ` Не будут добавлены из-за пересечения с итогами за день: ${rejected.size}.`
+      : ''
     if (result.addedEntries === 0 && result.addedSubstances === 0 && result.addedAbsences === 0 && result.addedLimits === 0) {
-      await showAlert(`Все данные из копии (записей: ${result.totalInFile}) уже есть в журнале. Ничего не добавлено.`)
+      await showAlert(`Все данные из копии (записей: ${result.totalInFile}) уже есть в журнале или пересекаются с итогами за день. Ничего не добавлено.`)
       return
     }
 
@@ -1239,7 +1366,7 @@ function App() {
       ? ` Будет добавлено лимитов: ${result.addedLimits} (уже заданные не меняются).`
       : ''
     // Объединение не удаляет и не меняет данные сам, но дни с записью и отметкой одновременно покажем сразу.
-    const mergedEntries = loadStoredData(result.merged)
+    const mergedEntries = { absences: loadStoredData(result.merged).absences, entries: accepted }
     const clashes = new Set<string>()
     for (const item of mergedEntries.absences) {
       if (mergedEntries.entries.some(entry => entry.substanceId === item.substanceId && dayKeyOfDate(new Date(entry.takenAt)) === item.date)) {
@@ -1250,7 +1377,7 @@ function App() {
       ? ` Внимание: в ${clashes.size} случаях в один день есть и записи, и отметка «приёма не было». Ничего не удалится; такие дни помечены в календаре аналитики, там можно выбрать, какие сведения оставить.`
       : ''
     const ok = await showConfirm(
-      `В копии записей: ${result.totalInFile}. Новых для этого журнала: ${result.addedEntries}, уже есть: ${result.skippedEntries}.${substanceNote}${absenceNote}${limitNote}${clashNote} Текущие записи не изменятся и не удалятся. Добавить?`,
+      `В копии записей: ${result.totalInFile}. Новых для этого журнала: ${result.addedEntries}, уже есть: ${result.skippedEntries}.${substanceNote}${rejectedNote}${absenceNote}${limitNote}${clashNote} Текущие записи не изменятся и не удалятся. Добавить?`,
     )
     if (!ok) return
 
@@ -1263,6 +1390,7 @@ function App() {
     }
 
     const next = loadStoredData(result.merged)
+    next.entries = next.entries.filter(entry => !rejected.has(entry.id))
     // Проверка: после слияния записей должно быть ровно столько, сколько ожидалось.
     if (next.entries.length !== entries.length + result.addedEntries || next.absences.length !== absences.length + result.addedAbsences) {
       await showAlert('Не удалось безопасно восстановить данные. Журнал не изменён.')
@@ -1284,7 +1412,7 @@ function App() {
     setImportText('')
     setBackupStatus('')
     setHistoryTool(null)
-    showCheck()
+    await showAlert(`Готово. Добавлено записей: ${result.addedEntries}${result.addedAbsences > 0 ? `, отметок отсутствия приёма: ${result.addedAbsences}` : ''}${result.addedLimits > 0 ? `, лимитов: ${result.addedLimits}` : ''}.`)
   }
 
   // ── Отсутствие приёма и лимиты ──────────────────────────────────
@@ -1305,20 +1433,20 @@ function App() {
     }
     setAbsences(previous => [...previous, ...created])
     setAbsenceOpen(false)
-    showCheck()
+    void showAlert(
+      `Готово. Создано отметок: ${created.length}.${deleteIds.size > 0 ? ` Удалено записей: ${deleteIds.size}.` : ''}`,
+    )
   }
 
   async function cancelAbsence(id: string) {
     if (!(await showConfirm('Отменить отметку отсутствия приёма? Записи журнала и другие отметки не изменятся.'))) return
     setAbsences(previous => previous.filter(item => item.id !== id))
-    showCheck()
   }
 
   async function resolveDayConflict(sid: string, day: string, keep: 'entries' | 'absence') {
     if (keep === 'entries') {
       if (!(await showConfirm('Убрать отметку «приёма не было» за этот день и оставить записи? Записи не изменятся.'))) return
       setAbsences(previous => previous.filter(item => !(item.substanceId === sid && item.date === day)))
-      showCheck()
       return
     }
     const ids = entries
@@ -1328,11 +1456,9 @@ function App() {
     if (!(await showConfirm(`Оставить отметку и удалить записи за этот день: ${ids.length}? Это действие нельзя отменить.`))) return
     setEntries(previous => previous.filter(entry => !ids.includes(entry.id)))
     if (editingEntryId && ids.includes(editingEntryId)) resetForm()
-    showCheck()
   }
 
   function setSubstanceLimits(sid: string, next: SubstanceLimits) {
-    showCheck()
     setLimits(previous => {
       const copy = { ...previous }
       if (Object.keys(next).length === 0) delete copy[sid]
@@ -1360,7 +1486,6 @@ function App() {
       // Недоступное хранилище не должно мешать удалению.
     }
     setHistoryTool(null)
-    showCheck()
   }
 
   async function importFromFile(event: React.ChangeEvent<HTMLInputElement>) {
@@ -1379,6 +1504,51 @@ function App() {
       return
     }
     await importFromText(text)
+  }
+
+  // Подсказка под датой: что уже записано по выбранному веществу за этот день.
+  function renderDayNote() {
+    const day = takenAt.slice(0, 10)
+    if (!substanceId || !day) return null
+    const others = dayClashes(entries, { id: editingEntryId ?? undefined, substanceId, day, isDay: dayMode })
+    if (others.length === 0) return null
+
+    if (!dayMode) {
+      const total = others[0]
+      const text = total.unknown || total.amount === null ? 'количество неизвестно' : `${formatQuantity(total.amount)} ${total.unit}`
+      return <div className="day-note">За этот день уже внесён итог: {text}. При сохранении можно будет прибавить приём к нему или заменить его.</div>
+    }
+
+    const first = others[0]
+    let sum: number | null = 0
+    let sumUnit = first.unit
+    for (const item of others) {
+      if (sum === null || item.unknown || item.amount === null || !compatible(item.unit, first.unit)) {
+        sum = null
+        break
+      }
+      sum = addAmounts(sum, sumUnit, item.amount, item.unit)
+      sumUnit = first.unit
+    }
+    return (
+      <div className="day-note">
+        За этот день уже есть записи: {others.length}{sum !== null ? `, всего ${formatQuantity(sum)} ${sumUnit}` : ''}. Итог за день заменит их, перед этим я переспрошу.
+        {sum !== null && (
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => {
+              setAmount(String(sum))
+              setUnit(sumUnit)
+              setUnknown(false)
+              if (others.some(item => item.approximate)) setApproximate(true)
+            }}
+          >
+            Подставить эту сумму
+          </button>
+        )}
+      </div>
+    )
   }
 
   function renderRecord() {
@@ -1410,7 +1580,7 @@ function App() {
           <div className="eyebrow">
             {isEditing ? 'РЕДАКТИРОВАНИЕ СОБЫТИЯ' : 'НОВОЕ СОБЫТИЕ'}
           </div>
-          <h1>{isEditing ? 'Изменить запись' : 'Записать приём'}</h1>
+          <h1>{isEditing ? 'Изменить запись' : dayMode ? 'Записать за день' : 'Записать приём'}</h1>
           <p>
             {isEditing
               ? 'Исправь необходимые данные и сохрани изменения.'
@@ -1424,6 +1594,28 @@ function App() {
         </div>
 
         <form className="panel" onSubmit={saveEntry}>
+          <div className="mode-switch" role="radiogroup" aria-label="Что записать">
+            {[
+              { day: false, title: 'Один приём', note: 'количество и время' },
+              { day: true, title: 'Весь день', note: 'общее количество' },
+            ].map(option => (
+              <button
+                type="button"
+                role="radio"
+                aria-checked={dayMode === option.day}
+                key={option.title}
+                className={dayMode === option.day ? 'active' : ''}
+                onClick={() => {
+                  setDayMode(option.day)
+                  setModeTouched(true)
+                }}
+              >
+                <strong>{option.title}</strong>
+                <small>{option.note}</small>
+              </button>
+            ))}
+          </div>
+
           <label htmlFor="substance-autocomplete">Вещество или препарат</label>
           <div className="substance-autocomplete">
             <input
@@ -1570,7 +1762,7 @@ function App() {
 
           <div className="two-columns">
             <div>
-              <label>Количество</label>
+              <label>{dayMode ? 'Всего за день' : 'Количество'}</label>
               <input
                 type="number"
                 min="0"
@@ -1593,10 +1785,10 @@ function App() {
                   </option>
                 ))}
               </select>
-              {customUnits.filter(option => !commonUnits.includes(option)).length > 0 && (
+              {customUnits.filter(option => !unitOptions.includes(option)).length > 0 && (
                 <div className="custom-option-manager">
                   <span className="custom-option-manager-title">Мои единицы</span>
-                  {customUnits.filter(option => !commonUnits.includes(option)).map(option => (
+                  {customUnits.filter(option => !unitOptions.includes(option)).map(option => (
                     <div className="custom-option-row" key={`unit-manager-${option}`}>
                       <span>{option}</span>
                       <button type="button" className="remove-option-button" onClick={() => deleteCustomUnit(option)} aria-label={`Удалить единицу ${option}`} title="Удалить вариант">×</button>
@@ -1626,7 +1818,7 @@ function App() {
                     onClick={() => {
                       const value = customUnitDraft.trim()
                       if (!value) return
-                      const existing = [...commonUnits, ...localUnitsFor(substanceId), ...customUnits].find(
+                      const existing = [...unitOptions, ...customUnits].find(
                         option => option.toLocaleLowerCase('ru-RU') === value.toLocaleLowerCase('ru-RU'),
                       )
                       const selectedValue = existing ?? value
@@ -1637,7 +1829,6 @@ function App() {
                       setUnit(selectedValue)
                       setCustomUnitDraft('')
                       setShowCustomUnitInput(false)
-                      showCheck()
                     }}
                   >
                     Добавить
@@ -1647,13 +1838,25 @@ function App() {
             </div>
           </div>
 
-          <label>Фактическое время приёма</label>
-          <input
-            type="datetime-local"
-            value={takenAt}
-            onChange={event => setTakenAt(event.target.value)}
-            required
-          />
+          <label>{dayMode ? 'День' : 'Фактическое время приёма'}</label>
+          {dayMode ? (
+            <input
+              key="date"
+              type="date"
+              value={takenAt.slice(0, 10)}
+              onChange={event => setTakenAt(event.target.value ? `${event.target.value}T${takenAt.slice(11) || '12:00'}` : '')}
+              required
+            />
+          ) : (
+            <input
+              key="datetime"
+              type="datetime-local"
+              value={takenAt}
+              onChange={event => setTakenAt(event.target.value)}
+              required
+            />
+          )}
+          {renderDayNote()}
 
           <div className="choice-field">
             <button
@@ -1728,7 +1931,7 @@ function App() {
                       const value = customRouteDraft.trim()
                       if (!value) return
                       const existing = [
-                        ...availableRouteOptions.map(option => option.label),
+                        ...routeOptions.map(option => option.label),
                         ...customRoutes,
                       ].find(option => option.toLocaleLowerCase('ru-RU') === value.toLocaleLowerCase('ru-RU'))
                       const selectedValue = existing ?? value
@@ -1740,7 +1943,6 @@ function App() {
                       setCustomRouteDraft('')
                       setShowCustomRouteInput(false)
                       setRouteExpanded(false)
-                      showCheck()
                     }}
                   >
                     Добавить
@@ -1828,7 +2030,7 @@ function App() {
                       const value = customFormDraft.trim()
                       if (!value) return
                       const existing = [
-                        ...availableFormOptions.map(option => option.label),
+                        ...formOptions.map(option => option.label),
                         ...customForms,
                       ].find(option => option.toLocaleLowerCase('ru-RU') === value.toLocaleLowerCase('ru-RU'))
                       const selectedValue = existing ?? value
@@ -1840,7 +2042,6 @@ function App() {
                       setCustomFormDraft('')
                       setShowCustomFormInput(false)
                       setFormExpanded(false)
-                      showCheck()
                     }}
                   >
                     Добавить
@@ -1898,13 +2099,15 @@ function App() {
           )}
 
           <p className="hint">
-            Можно вносить задним числом.
+            {dayMode
+              ? 'Итог за день — всё количество вещества за выбранную дату, без времени и числа приёмов. Других записей этого вещества на этот день не будет.'
+              : 'Время приёма и время внесения записи сохраняются отдельно. Можно внести событие задним числом.'}
           </p>
         </form>
 
         <section className="panel absence-entry">
           <p className="muted small">
-            Если в какой-то день приёма не было, это можно отметить. Необязательно.
+            Если в какой-то день приёма не было, это можно отметить отдельно. Отметка необязательна и не является записью о приёме.
           </p>
           <button type="button" className="secondary-button" onClick={() => setAbsenceOpen(true)}>
             Отсутствие приёма
@@ -2041,6 +2244,7 @@ function App() {
               <article className="entry" key={entry.id}>
                 <div className="entry-top">
                   <strong>{entry.substanceName}</strong>
+                  {isDayTotal(entry) && <span className="tag day-tag">За весь день</span>}
                   <span className={entry.approximate && !entry.unknown ? 'tag tag-approximate' : 'tag'}>
                     {entry.unknown
                       ? 'Количество неизвестно'
@@ -2057,7 +2261,7 @@ function App() {
                 </div>
 
                 <div className="muted small">
-                  {formatDate(entry.takenAt)}
+                  {isDayTotal(entry) ? formatDateLong(new Date(entry.takenAt)) : formatDate(entry.takenAt)}
                 </div>
 
                 {(entry.route || entry.form) && (
@@ -2188,7 +2392,7 @@ function App() {
             <span className="muted">{visibleActive.length}</span>
           </div>
           <p className="muted small">
-            Доступны для новых записей, видны в истории и аналитике. Вещества из справочника появляются здесь после первой записи.
+            Они доступны для новых записей, отображаются в истории и участвуют в аналитике.
           </p>
 
           {activeBuiltin.length > 0 && (
@@ -2206,7 +2410,7 @@ function App() {
           </div>
 
           <p className="hint">
-            Своё вещество добавляется на вкладке «Записать»: введи название и выбери «Добавить».
+            Чтобы добавить своё вещество, начни вводить его название в поле на вкладке «Записать» и выбери «Добавить».
           </p>
         </section>
 
@@ -2216,7 +2420,7 @@ function App() {
             <span className="muted">{archivedSubstances.length}</span>
           </div>
           <p className="muted small">
-            Скрыты из журнала и аналитики. Записи сохраняются и вернутся после восстановления.
+            Архивные вещества скрыты из журнала и аналитики. Их записи сохраняются и вернутся после восстановления.
           </p>
           {archivedSubstances.length === 0
             ? <div className="empty"><strong>Архив пуст</strong></div>
@@ -2284,7 +2488,8 @@ function App() {
               <h2>Загрузка из резервной копии</h2>
               <p className="tool-choice">Ты выбрал(а): загрузить записи из копии.</p>
               <p className="muted small">
-                Записи из копии добавятся к текущим. Ничего не удалится и не изменится, повторы пропустятся. Перед добавлением будет показано, сколько записей новых.
+                Записи из копии добавятся к текущим. Существующие записи не изменятся и не удалятся,
+                повторы будут пропущены. Перед добавлением приложение покажет, сколько записей новых.
               </p>
 
               <input
@@ -2383,7 +2588,7 @@ function App() {
           entries={visibleEntries}
           absences={absences}
           limits={limits}
-          unitChoices={[...commonUnits, ...customUnits.filter(option => !commonUnits.includes(option) && !deletedCustomUnits.includes(option))]}
+          unitChoices={[...unitOptions, ...customUnits.filter(option => !unitOptions.includes(option) && !deletedCustomUnits.includes(option))]}
           onSetLimits={setSubstanceLimits}
           onCancelAbsence={cancelAbsence}
           onResolveConflict={resolveDayConflict}
@@ -2393,8 +2598,14 @@ function App() {
         </div>
 
         <p className="hint">
-          Пустое место на графиках — в журнале нет записей, это не значит «приёма не было».
-          Мкг, мг и г суммируются вместе, остальные единицы — отдельно. Знак ≈ — приблизительное количество.
+          Отсутствие записи не означает отсутствие приёма.
+          Итоги за день входят в суммы и лимиты на день и неделю, но не в расчёты по времени и лимит на событие.
+          Неизвестные дни не считаются днями без употребления.
+          Мкг, мг и г суммируются вместе, остальные единицы считаются отдельно.
+          Лимиты — только числа, которые задал ты сам(а).
+          Записи с неизвестным количеством в лимитах не учитываются.
+          Приблизительные количества включаются в суммы
+          и отмечаются знаком ≈.
         </p>
       </>
     )
@@ -2439,8 +2650,6 @@ function App() {
         {tab === 'analytics' && renderAnalytics()}
         {tab === 'substances' && renderSubstances()}
       </main>
-
-      <CheckmarkOverlay />
 
       <nav className="bottom-nav">
         <button
@@ -2496,6 +2705,21 @@ function App() {
             if (wasEditing) setTab('history')
           }}
           onBack={() => setEntryConflict(null)}
+        />
+      )}
+      {dayClash && (
+        <DayClashDialog
+          title={dayClash.title}
+          message={dayClash.message}
+          records={dayClash.records}
+          actions={dayClash.actions.map(action => ({
+            label: action.label,
+            run: () => {
+              setDayClash(null)
+              action.run()
+            },
+          }))}
+          onBack={() => setDayClash(null)}
         />
       )}
       {settingsOpen && <SettingsScreen onClose={() => setSettingsOpen(false)} />}

@@ -113,9 +113,9 @@ export type MatrixColumn = { key: string; from: string; to: string; /** Час �
 /**
  * Колонки матрицы: часы (если период — один день), дни (до ~2 месяцев) или календарные недели.
  */
-export function matrixColumns(from: string, to: string): { columns: MatrixColumn[]; weekly: boolean; hourly: boolean } {
+export function matrixColumns(from: string, to: string, byDays = false): { columns: MatrixColumn[]; weekly: boolean; hourly: boolean } {
   const span = diffDays(from, to) + 1
-  if (span <= 1) {
+  if (span <= 1 && !byDays) {
     return {
       columns: Array.from({ length: 24 }, (_, hour) => ({ key: `${from}|${hour}`, from, to: from, hour })),
       weekly: false,
@@ -135,7 +135,12 @@ export function matrixColumns(from: string, to: string): { columns: MatrixColumn
 /** События вещества, попавшие в колонку матрицы (день, неделя или час). */
 export function rowsInColumn(rows: Row[], col: MatrixColumn) {
   const inDays = rowsInRange(rows, col.from, col.to)
-  return col.hour === undefined ? inDays : inDays.filter(row => new Date(row.time).getHours() === col.hour)
+  return col.hour === undefined ? inDays : inDays.filter(row => !row.isDay && new Date(row.time).getHours() === col.hour)
+}
+
+/** Есть ли в периоде итоги за день: тогда один день нельзя разложить по часам. */
+export function hasDayTotals(ctx: Pick<OvCtx, 'subs' | 'rowsBySub' | 'from' | 'to'>) {
+  return ctx.subs.some(sub => (ctx.rowsBySub.get(sub.id) ?? []).some(row => row.isDay && row.day >= ctx.from && row.day <= ctx.to))
 }
 
 export function eventLine(row: Row, time: string) {
