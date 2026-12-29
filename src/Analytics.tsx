@@ -417,6 +417,8 @@ type Bar = {
   has: boolean
   /** Подпись над столбцом вместо числа. */
   valueLabel?: string
+  /** Для итога за день: высота как у столбца количества (доля высоты графика). */
+  amountHeight?: number
   approximate?: boolean
   unknownMark?: boolean
   /** Цвет столбца по лимиту на день (для недельных столбцов — по лимиту на неделю). */
@@ -577,12 +579,12 @@ function BarChart({
 
         {bars.map((bar, i) => {
           const cx = PL + slot * i + slot / 2
-          const height = bar.has ? Math.max(2, (bar.value / top) * plotH) : 0
+          const height = bar.has ? Math.max(2, (bar.value / top) * plotH, (bar.amountHeight ?? 0) * plotH) : 0
           const barTop = PT + plotH - height
           const dim = selectedKey !== null && selectedKey !== bar.key
           const baseState = bar.state ?? 'normal'
           const segments = bar.segments && bar.segments.length > 0
-            ? [...bar.segments].sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state])
+            ? [...bar.segments].sort((a, b) => Number(Boolean(a.color)) - Number(Boolean(b.color)) || STATE_ORDER[a.state] - STATE_ORDER[b.state])
             : null
           let cursor = PT + plotH
           return (
@@ -604,9 +606,11 @@ function BarChart({
                 <g opacity={dim ? 0.45 : 1}>
                   {segments.map((segment, index) => {
                     const segState = segment.state === 'normal' ? baseState : segment.state
-                    const segHeight = (segment.value / top) * plotH
-                    cursor -= segHeight
                     const last = index === segments.length - 1
+                    // Фиолетовая часть (итог за день) дотягивает столбец до высоты количества.
+                    const extra = segment.color && last ? height - (bar.value / top) * plotH : 0
+                    const segHeight = (segment.value / top) * plotH + extra
+                    cursor -= segHeight
                     return (
                       <rect
                         key={index}
@@ -1234,6 +1238,23 @@ export default function Analytics({
     setSheet(bar ? { sid: activeId, kind: 'range', from: bar.from, to: bar.to, hour: bar.hour } : null)
 
   const hasLimits = LIMIT_TYPES.some(type => lim[type])
+  // Высота столбца с итогом за день — как на графике количества в единице этого итога.
+  const amountHeights = new Map<string, number>()
+  const totalUnits = new Set(view.periodRows.filter(row => row.isDay && hasAmount(row.entry)).map(row => groupKey(row.entry.unit)))
+  totalUnits.forEach(unit => {
+    const sums = buckets.map(bucket => disp(unit, bucket.rows.reduce(
+      (sum, row) => hasAmount(row.entry) && groupKey(row.entry.unit) === unit
+        ? clean(sum + toBase(row.entry.amount as number, row.entry.unit))
+        : sum,
+      0,
+    )))
+    const { top } = niceTicks(Math.max(0, ...sums), false)
+    buckets.forEach((bucket, i) => {
+      if (!bucket.rows.some(row => row.isDay && hasAmount(row.entry) && groupKey(row.entry.unit) === unit)) return
+      amountHeights.set(bucket.key, Math.max(amountHeights.get(bucket.key) ?? 0, sums[i] / top))
+    })
+  })
+
   const eventBars: Bar[] = buckets.map(bucket => {
     const count = bucket.rows.length
     const totalCount = bucket.rows.filter(row => row.isDay).length
@@ -1251,6 +1272,7 @@ export default function Analytics({
       has: count > 0,
       valueLabel: totalCount === 0 ? undefined : totalCount === count ? 'Σ' : `${count - totalCount}+Σ`,
       segments,
+      amountHeight: amountHeights.get(bucket.key),
       label: bucket.label,
       tooltip: [
         count > 0 ? `${bucketTitle(bucket)}: ${recordsText(bucket.rows)}` : `${bucketTitle(bucket)}: записей в журнале нет`,

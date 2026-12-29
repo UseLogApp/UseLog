@@ -35,7 +35,7 @@ export type StoredShape = {
   customRoutes: string[]
   customForms: string[]
   customUnits: string[]
-  lastChoices: Record<string, { route: string; form: string; mode?: 'day' }>
+  lastChoices: Record<string, { route: string; form: string }>
   lastUnitChoices: Record<string, string>
   deletedCustomRoutes: string[]
   deletedCustomForms: string[]

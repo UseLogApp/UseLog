@@ -59,6 +59,25 @@ type Entry = {
 type Tab = 'record' | 'history' | 'analytics' | 'substances'
 
 const STORAGE_KEY = 'uselog-data-v1'
+// Способ последней новой записи («приём» или «весь день»): с ним форма открывается в следующий раз.
+const MODE_KEY = 'uselog-record-mode'
+
+function lastDayMode() {
+  try {
+    return localStorage.getItem(MODE_KEY) === 'day'
+  } catch {
+    return false
+  }
+}
+
+function rememberDayMode(day: boolean) {
+  try {
+    localStorage.setItem(MODE_KEY, day ? 'day' : 'intake')
+  } catch {
+    // Без запоминания форма просто откроется на «Один приём».
+  }
+}
+
 // Копия исходных данных на случай, если их не удалось прочитать при запуске.
 const BACKUP_KEY = 'uselog-data-v1-unreadable-backup'
 
@@ -87,8 +106,6 @@ type ChoiceOption = {
 type LastChoice = {
   route: string
   form: string
-  /** Каким способом это вещество записывали в прошлый раз. */
-  mode?: EntryKind
 }
 
 type UnitCatalogItem = {
@@ -411,7 +428,6 @@ function loadStoredData(source?: Raw): {
           lastChoices[canonicalId] = {
             route: deletedCustomRoutes.includes(route) ? (substanceCatalog[canonicalId]?.defaultRoute ?? '') : route,
             form: deletedCustomForms.includes(form) ? (substanceCatalog[canonicalId]?.defaultForm ?? '') : form,
-            ...(value.mode === 'day' ? { mode: 'day' as const } : {}),
           }
         }
       }
@@ -577,9 +593,8 @@ function App() {
     records: string[]
     actions: Array<{ label: string; run: () => void }>
   } | null>(null)
-  // Способ записи в форме. modeTouched — пользователь выбрал его сам, и вещество его не переключает.
-  const [dayMode, setDayMode] = useState(false)
-  const [modeTouched, setModeTouched] = useState(false)
+  // Способ записи в форме. Меняется только переключателем: выбор вещества на него не влияет.
+  const [dayMode, setDayMode] = useState(lastDayMode)
 
   const [tab, setTab] = useState<Tab>('record')
   const [backupStatus, setBackupStatus] = useState('')
@@ -776,7 +791,6 @@ function App() {
     setFormExpanded(false)
     setShowCustomRouteInput(false)
     setShowCustomFormInput(false)
-    if (!modeTouched) setDayMode(suggestion.mode === 'day')
   }
 
   function chooseSubstance(nextId: string) {
@@ -861,8 +875,7 @@ function App() {
 
   function resetForm() {
     setEditingEntryId(null)
-    setDayMode(false)
-    setModeTouched(false)
+    setDayMode(lastDayMode())
     setSubstanceId('')
     setSubstanceSearch('')
     setSubstanceDropdownOpen(false)
@@ -1053,7 +1066,6 @@ function App() {
   function startEditing(entry: Entry) {
     setEditingEntryId(entry.id)
     setDayMode(isDayTotal(entry))
-    setModeTouched(true)
     setSubstanceId(entry.substanceId)
     setSubstanceSearch(substances.find(item => item.id === entry.substanceId)?.name ?? entry.substanceName)
     setSubstanceDropdownOpen(false)
@@ -1142,7 +1154,6 @@ function App() {
       [targetId]: {
         route: deletedCustomRoutes.includes(route.trim()) ? (substanceCatalog[targetId]?.defaultRoute ?? '') : route.trim(),
         form: deletedCustomForms.includes(form.trim()) ? (substanceCatalog[targetId]?.defaultForm ?? '') : form.trim(),
-        ...(dayMode ? { mode: 'day' as const } : {}),
       },
     }))
     if (!deletedCustomUnits.includes(unit)) {
@@ -1186,6 +1197,7 @@ function App() {
       }
 
       setEntries(previous => [...previous, entry])
+      rememberDayMode(dayMode)
     }
 
     resetForm()
@@ -1229,6 +1241,7 @@ function App() {
         actions.push({
           label: `Прибавить к итогу: станет ${formatQuantity(sum)} ${total.unit}`,
           run: () => {
+            if (!editingEntryId) rememberDayMode(false)
             const note = comment.trim()
             setEntries(previous => previous
               .filter(item => item.id !== editingEntryId)
@@ -1605,10 +1618,7 @@ function App() {
                 aria-checked={dayMode === option.day}
                 key={option.title}
                 className={dayMode === option.day ? 'active' : ''}
-                onClick={() => {
-                  setDayMode(option.day)
-                  setModeTouched(true)
-                }}
+                onClick={() => setDayMode(option.day)}
               >
                 <strong>{option.title}</strong>
                 <small>{option.note}</small>
